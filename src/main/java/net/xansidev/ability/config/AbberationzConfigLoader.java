@@ -3,6 +3,7 @@ package net.xansidev.ability.config;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -27,6 +29,7 @@ import net.xansidev.ability.config.AbberationzConfig.MermaidConfig;
 import net.xansidev.ability.config.AbberationzConfig.OrdersConfig;
 import net.xansidev.ability.config.AbberationzConfig.RoleBindings;
 import net.xansidev.ability.config.AbberationzConfig.ShriekConfig;
+import net.xansidev.ability.mermaid.MermaidStyleConfig;
 
 public final class AbberationzConfigLoader {
     public static final String DEFAULT_FILE_NAME = "abberationz.json";
@@ -37,6 +40,7 @@ public final class AbberationzConfigLoader {
     private static final int MAX_ACTIVE_ORDERS = 16;
 
     private static final Pattern STRICT_INT_PATTERN = Pattern.compile("^-?(?:0|[1-9][0-9]*)$");
+    private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final Pattern CANONICAL_UUID_PATTERN = Pattern.compile(
         "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     );
@@ -153,6 +157,8 @@ public final class AbberationzConfigLoader {
 
         JsonObject mermaid = new JsonObject();
         mermaid.addProperty("allowRainActivation", config.mermaid().allowRainActivation());
+        mermaid.addProperty("dryOutTicks", config.mermaid().dryOutTicks());
+        mermaid.add("styles", stylesObject(config.mermaid().styles()));
         root.add("mermaid", mermaid);
 
         JsonObject orders = new JsonObject();
@@ -198,6 +204,33 @@ public final class AbberationzConfigLoader {
         return array;
     }
 
+    private static JsonObject stylesObject(Map<UUID, MermaidStyleConfig> styles) {
+        JsonObject stylesJson = new JsonObject();
+        for (Map.Entry<UUID, MermaidStyleConfig> entry : styles.entrySet()) {
+            MermaidStyleConfig style = entry.getValue();
+            JsonObject styleJson = new JsonObject();
+            styleJson.addProperty("tail", style.tail());
+            styleJson.addProperty("model", style.model());
+            addColorProperty(styleJson, "tailColor", style.tailColor());
+            styleJson.addProperty("hasBra", style.hasBra());
+            addColorProperty(styleJson, "braColor", style.braColor());
+            styleJson.addProperty("hasGradient", style.hasGradient());
+            addColorProperty(styleJson, "gradientColor", style.gradientColor());
+            styleJson.addProperty("glint", style.glint());
+            styleJson.addProperty("permanent", style.permanent());
+            stylesJson.add(entry.getKey().toString(), styleJson);
+        }
+        return stylesJson;
+    }
+
+    private static void addColorProperty(JsonObject obj, String key, int color) {
+        if (color == MermaidStyleConfig.NO_COLOR) {
+            obj.add(key, JsonNull.INSTANCE);
+        } else {
+            obj.addProperty(key, String.format(Locale.ROOT, "#%06X", color));
+        }
+    }
+
     private static LoadResult invalid(List<String> errors) {
         return new LoadResult(AbberationzConfig.disabled(), false, false, errors);
     }
@@ -221,7 +254,115 @@ public final class AbberationzConfigLoader {
         }
         boolean allowRain = readOptionalBoolean(obj, "mermaid", "allowRainActivation",
             defaults.allowRainActivation(), errors);
-        return new MermaidConfig(allowRain);
+        int dryOutTicks = readOptionalInt(obj, "mermaid", "dryOutTicks",
+            defaults.dryOutTicks(), 0, MAX_TICKS, errors);
+        Map<UUID, MermaidStyleConfig> styles = parseMermaidStyles(obj, errors);
+        return new MermaidConfig(allowRain, dryOutTicks, styles);
+    }
+
+    private static Map<UUID, MermaidStyleConfig> parseMermaidStyles(RawObject mermaidObj, List<String> errors) {
+        RawNode node = mermaidObj.entries().get("styles");
+        if (node == null) {
+            return Map.of();
+        }
+        if (!(node instanceof RawObject stylesObj)) {
+            errors.add("mermaid.styles: expected JSON object");
+            return Map.of();
+        }
+        Map<UUID, MermaidStyleConfig> result = new LinkedHashMap<>();
+        for (Map.Entry<String, RawNode> entry : stylesObj.entries().entrySet()) {
+            String rawKey = entry.getKey();
+            String entryPath = "mermaid.styles." + rawKey;
+            if (!CANONICAL_UUID_PATTERN.matcher(rawKey).matches()) {
+                errors.add(entryPath + ": invalid UUID '" + rawKey + "'");
+                continue;
+            }
+            UUID uuid;
+            try {
+                uuid = UUID.fromString(rawKey);
+            } catch (IllegalArgumentException e) {
+                errors.add(entryPath + ": invalid UUID '" + rawKey + "'");
+                continue;
+            }
+            if (result.containsKey(uuid)) {
+                errors.add(entryPath + ": duplicate UUID key '" + uuid + "'");
+                continue;
+            }
+            if (!(entry.getValue() instanceof RawObject styleObj)) {
+                errors.add(entryPath + ": expected JSON object");
+                continue;
+            }
+            String tail = readOptionalTail(styleObj, entryPath, errors);
+            int defaultModel = MermaidStyleConfig.defaultModelForTail(tail);
+            int model = readOptionalInt(styleObj, entryPath, "model",
+                defaultModel, MermaidStyleConfig.MIN_MODEL, MermaidStyleConfig.MAX_MODEL, errors);
+            int tailColor = readOptionalColor(styleObj, entryPath, "tailColor", errors);
+            boolean hasBra = readOptionalBoolean(styleObj, entryPath, "hasBra", false, errors);
+            int braColor = readOptionalColor(styleObj, entryPath, "braColor", errors);
+            boolean hasGradient = readOptionalBoolean(styleObj, entryPath, "hasGradient", false, errors);
+            int gradientColor = readOptionalColor(styleObj, entryPath, "gradientColor", errors);
+            boolean glint = readOptionalBoolean(styleObj, entryPath, "glint", false, errors);
+            boolean permanent = readOptionalBoolean(styleObj, entryPath, "permanent", false, errors);
+            result.put(uuid, new MermaidStyleConfig(
+                tail,
+                model,
+                tailColor,
+                hasBra,
+                braColor,
+                hasGradient,
+                gradientColor,
+                glint,
+                permanent
+            ));
+        }
+        return result;
+    }
+
+    private static String readOptionalTail(RawObject obj, String parentPath, List<String> errors) {
+        RawNode node = obj.entries().get("tail");
+        if (node == null) {
+            return "";
+        }
+        String path = parentPath + ".tail";
+        if (!(node instanceof RawString str)) {
+            errors.add(path + ": expected string");
+            return "";
+        }
+        if (!MermaidStyleConfig.isValidStockTail(str.value())) {
+            errors.add(path + ": invalid stock tail '" + str.value()
+                + "' (expected '', 'default', 'ariel', 'h2o', or 'siren')");
+            return "";
+        }
+        return MermaidStyleConfig.normalizeTail(str.value());
+    }
+
+    private static int readOptionalColor(RawObject obj, String parentPath, String key, List<String> errors) {
+        RawNode node = obj.entries().get(key);
+        if (node == null || node instanceof RawNull) {
+            return MermaidStyleConfig.NO_COLOR;
+        }
+        String path = parentPath + "." + key;
+        if (node instanceof RawString str) {
+            String value = str.value();
+            if (!HEX_COLOR_PATTERN.matcher(value).matches()) {
+                errors.add(path + ": invalid hex color '" + value + "' (expected '#RRGGBB')");
+                return MermaidStyleConfig.NO_COLOR;
+            }
+            return Integer.parseInt(value.substring(1), 16);
+        }
+        if (node instanceof RawNumber) {
+            Integer value = parseExactInt(node, path, errors);
+            if (value == null) {
+                return MermaidStyleConfig.NO_COLOR;
+            }
+            if (!MermaidStyleConfig.isValidColor(value)) {
+                errors.add(path + ": color value " + value + " out of range (-1 or [0, 16777215])");
+                return MermaidStyleConfig.NO_COLOR;
+            }
+            return value;
+        }
+        errors.add(path + ": expected '#RRGGBB' string, integer RGB, or null");
+        return MermaidStyleConfig.NO_COLOR;
     }
 
     private static OrdersConfig parseOrders(RawObject root, List<String> errors) {

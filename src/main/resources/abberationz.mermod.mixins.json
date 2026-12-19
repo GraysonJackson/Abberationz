@@ -1,0 +1,19 @@
+{
+	"required": false,
+	"package": "net.xansidev.mixin.mermod",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "net.xansidev.mixin.mermod.MermodMixinPlugin",
+	"mixins": [
+		"MermodCoreMixin"
+	],
+	"client": [
+		"MermodClientMixin",
+		"MermodTailModelMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

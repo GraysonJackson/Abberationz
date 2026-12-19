@@ -22,13 +22,15 @@
         ]
     },
     "mixins": [
-        "abberationz.mixins.json"
+        "abberationz.mixins.json",
+        "abberationz.mermod.mixins.json"
     ],
     "depends": {
         "fabricloader": ">=0.20.1",
         "minecraft": "~1.21.1",
         "icarus": "*",
         "trinkets": "*",
+        "mermod": "3.3.2",
         "java": ">=21",
         "fabric-api": "*"
     }

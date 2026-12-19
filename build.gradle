@@ -52,6 +52,10 @@ dependencies {
     modImplementation "org.ladysnake.cardinal-components-api:cardinal-components-base:6.1.1"
     modImplementation "org.ladysnake.cardinal-components-api:cardinal-components-entity:6.1.1"
 
+    // Mermod 3.3.2 (Fabric 1.21.1) and its required Architectury API dependency
+    modImplementation "maven.modrinth:ORiydwz3:l0PIcrlD"   // Mermod 3.3.2
+    modImplementation "maven.modrinth:lhGA9TYQ:WklfM1A0"   // Architectury API 13.0.12+fabric
+
 	// Sparkweave needs this at runtime but Modrinth's Maven doesn't pass it along fuck you overly simple boilerplate.
     implementation "net.harawata:appdirs:1.2.2"
 	implementation files("libs/Sparkweave-Common-0.510.0-renderdoc-loader.jar") // had to look for this fucker in their jar's

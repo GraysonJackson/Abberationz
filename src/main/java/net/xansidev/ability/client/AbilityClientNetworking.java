@@ -6,6 +6,8 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.xansidev.Abberationz;
 import net.xansidev.ability.AbilityPermission;
+import net.xansidev.ability.mermaid.MermaidStatePayload;
+import net.xansidev.ability.mermaid.client.ClientMermaidState;
 import net.xansidev.ability.net.AbilityPresentationPayload;
 import net.xansidev.ability.net.AbilityResultPayload;
 import net.xansidev.ability.net.CapabilitySnapshotPayload;
@@ -21,6 +23,7 @@ public final class AbilityClientNetworking {
             return;
         }
         initialized = true;
+        ClientMermaidState.init();
 
         ClientPlayNetworking.registerGlobalReceiver(CapabilitySnapshotPayload.ID, (payload, context) ->
                 context.client().execute(() -> {
@@ -56,7 +59,13 @@ public final class AbilityClientNetworking {
             // Phase 1 presentation stub (no-op).
         });
 
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ClientAbilityState.clear());
+        ClientPlayNetworking.registerGlobalReceiver(MermaidStatePayload.ID, (payload, context) ->
+                context.client().execute(() -> ClientMermaidState.apply(payload)));
+
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            ClientAbilityState.clear();
+            ClientMermaidState.clear();
+        });
     }
 
     private static String formatPermissions(Set<AbilityPermission> permissions) {

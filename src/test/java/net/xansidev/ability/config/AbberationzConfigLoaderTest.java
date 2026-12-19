@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.xansidev.ability.AbilityAction;
@@ -23,6 +24,7 @@ import net.xansidev.ability.config.AbberationzConfig.OrdersConfig;
 import net.xansidev.ability.config.AbberationzConfig.RoleBindings;
 import net.xansidev.ability.config.AbberationzConfig.ShriekConfig;
 import net.xansidev.ability.config.AbberationzConfigLoader.LoadResult;
+import net.xansidev.ability.mermaid.MermaidStyleConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -69,6 +71,9 @@ class AbberationzConfigLoaderTest {
         assertEquals(1, defaults.configVersion());
         assertTrue(defaults.enabled());
         assertFalse(defaults.mermaid().allowRainActivation());
+        assertEquals(0, defaults.mermaid().dryOutTicks());
+        assertEquals(Map.of(), defaults.mermaid().styles());
+        assertEquals(MermaidStyleConfig.DEFAULT, defaults.mermaid().styleFor(UNASSIGNED_UUID));
 
         OrdersConfig orders = defaults.orders();
         assertEquals(40, orders.cooldownTicks());
@@ -347,7 +352,17 @@ class AbberationzConfigLoaderTest {
             AbberationzConfig.CURRENT_CONFIG_VERSION,
             true,
             new RoleBindings(Set.of(TADO_UUID), Set.of(GHOSTY_UUID), Set.of(BAAASHI_UUID)),
-            new MermaidConfig(true),
+            new MermaidConfig(
+                true,
+                40,
+                Map.of(
+                    TADO_UUID,
+                    new MermaidStyleConfig("h2o", 1, 0x1E90FF, true, 0xFF69B4, true, 0x00FFFF, true, false),
+                    GHOSTY_UUID,
+                    new MermaidStyleConfig("", 0, MermaidStyleConfig.NO_COLOR, false, MermaidStyleConfig.NO_COLOR,
+                        false, MermaidStyleConfig.NO_COLOR, false, true)
+                )
+            ),
             new OrdersConfig(0, 12.5, 250, 600, 700, 800, 3.5, 9.0, 3),
             new ShriekConfig(90, 15.0, 10.5),
             new FireballConfig(110, 6.0, 100, 120),
@@ -359,6 +374,235 @@ class AbberationzConfigLoaderTest {
 
         assertTrue(result.valid(), () -> "Unexpected errors: " + result.errors());
         assertEquals(custom, result.config());
+    }
+
+    @Test
+    void phase1MermaidJsonRemainsBackwardsCompatible() {
+        String json = """
+            {"configVersion":1,"mermaid":{"allowRainActivation":false}}
+            """;
+
+        LoadResult result = AbberationzConfigLoader.parseAndValidate(json);
+        assertTrue(result.valid(), () -> "Unexpected errors: " + result.errors());
+        assertFalse(result.config().mermaid().allowRainActivation());
+        assertEquals(0, result.config().mermaid().dryOutTicks());
+        assertEquals(Map.of(), result.config().mermaid().styles());
+        assertEquals(MermaidStyleConfig.DEFAULT, result.config().mermaid().styleFor(TADO_UUID));
+    }
+
+    @Test
+    void validMermaidStylesParseColorsTailsDefaultsAndDoNotGrantPermission() {
+        String json = """
+            {
+              "configVersion": 1,
+              "mermaid": {
+                "allowRainActivation": true,
+                "dryOutTicks": 60,
+                "styles": {
+                  "%s": {
+                    "tail": "h2o",
+                    "tailColor": "#1e90ff",
+                    "hasBra": true,
+                    "braColor": 16738740,
+                    "hasGradient": true,
+                    "gradientColor": "#00FFFF",
+                    "glint": true,
+                    "permanent": false
+                  },
+                  "%s": {
+                    "tail": "siren",
+                    "tailColor": null,
+                    "braColor": -1
+                  },
+                  "%s": {
+                    "tail": "default",
+                    "model": 2,
+                    "tailColor": 0,
+                    "permanent": true
+                  },
+                  "%s": {
+                    "tail": "ariel"
+                  }
+                }
+              }
+            }
+            """.formatted(TADO_UUID, GHOSTY_UUID, UNASSIGNED_UUID, BAAASHI_UUID);
+
+        LoadResult result = AbberationzConfigLoader.parseAndValidate(json);
+        assertTrue(result.valid(), () -> "Unexpected errors: " + result.errors());
+
+        AbberationzConfig config = result.config();
+        MermaidConfig mermaid = config.mermaid();
+        assertTrue(mermaid.allowRainActivation());
+        assertEquals(60, mermaid.dryOutTicks());
+
+        assertEquals(
+            new MermaidStyleConfig("h2o", 1, 0x1E90FF, true, 16738740, true, 0x00FFFF, true, false),
+            mermaid.styleFor(TADO_UUID)
+        );
+        assertEquals(
+            new MermaidStyleConfig("siren", 2, MermaidStyleConfig.NO_COLOR, false, MermaidStyleConfig.NO_COLOR,
+                false, MermaidStyleConfig.NO_COLOR, false, false),
+            mermaid.styleFor(GHOSTY_UUID)
+        );
+        assertEquals(
+            new MermaidStyleConfig("", 2, 0x000000, false, MermaidStyleConfig.NO_COLOR,
+                false, MermaidStyleConfig.NO_COLOR, false, true),
+            mermaid.styleFor(UNASSIGNED_UUID)
+        );
+        assertEquals(
+            new MermaidStyleConfig("ariel", 0, MermaidStyleConfig.NO_COLOR, false, MermaidStyleConfig.NO_COLOR,
+                false, MermaidStyleConfig.NO_COLOR, false, false),
+            mermaid.styleFor(BAAASHI_UUID)
+        );
+        assertEquals(MermaidStyleConfig.DEFAULT, mermaid.styleFor(MULTI_UUID));
+
+        // Style entries alone must NEVER grant MERMAID permission
+        assertEquals(Set.of(), config.permissionsFor(TADO_UUID));
+        assertEquals(Set.of(), config.permissionsFor(GHOSTY_UUID));
+        assertEquals(Set.of(), config.permissionsFor(UNASSIGNED_UUID));
+        assertEquals(Set.of(), config.permissionsFor(BAAASHI_UUID));
+    }
+
+    @Test
+    void invalidMermaidStylesAndDryOutTicksFailSafelyWithExactFieldNames() {
+        // dryOutTicks bounds & type
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "dryOutTicks": -1 } }
+                """,
+            "mermaid.dryOutTicks"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "dryOutTicks": 72001 } }
+                """,
+            "mermaid.dryOutTicks"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "dryOutTicks": 10.5 } }
+                """,
+            "mermaid.dryOutTicks"
+        );
+
+        // Non-object styles and non-object style entry
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": [] } }
+                """,
+            "mermaid.styles"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": "h2o" } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID
+        );
+
+        // Invalid UUID key
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "not-a-uuid": { "tail": "h2o" } } } }
+                """,
+            "mermaid.styles.not-a-uuid"
+        );
+
+        // Case-insensitive duplicate UUID key
+        assertInvalidNamingField(
+            """
+                {
+                  "configVersion": 1,
+                  "mermaid": {
+                    "styles": {
+                      "%s": { "tail": "h2o" },
+                      "%s": { "tail": "siren" }
+                    }
+                  }
+                }
+                """.formatted(TADO_UUID, TADO_UUID.toString().toUpperCase(Locale.ROOT)),
+            "mermaid.styles." + TADO_UUID.toString().toUpperCase(Locale.ROOT)
+        );
+
+        // Invalid tail name & non-string tail
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "tail": "shark" } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".tail"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "tail": 1 } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".tail"
+        );
+
+        // Invalid model range & float-as-int
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "model": 3 } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".model"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "model": -1 } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".model"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "model": 1.0 } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".model"
+        );
+
+        // Invalid colors (hex, int range, float, boolean)
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "tailColor": "#FFF" } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".tailColor"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "braColor": "blue" } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".braColor"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "gradientColor": 16777216 } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".gradientColor"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "tailColor": -2 } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".tailColor"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "tailColor": 12.5 } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".tailColor"
+        );
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "braColor": true } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".braColor"
+        );
+
+        // String where boolean expected inside style
+        assertInvalidNamingField(
+            """
+                { "configVersion": 1, "mermaid": { "styles": { "%s": { "permanent": "true" } } } }
+                """.formatted(TADO_UUID),
+            "mermaid.styles." + TADO_UUID + ".permanent"
+        );
     }
 
     private void assertInvalidWithoutField(String json) {

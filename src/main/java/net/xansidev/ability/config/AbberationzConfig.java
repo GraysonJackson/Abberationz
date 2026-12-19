@@ -2,12 +2,15 @@ package net.xansidev.ability.config;
 
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import net.xansidev.ability.AbilityAction;
 import net.xansidev.ability.AbilityPermission;
+import net.xansidev.ability.mermaid.MermaidStyleConfig;
 
 public record AbberationzConfig(
     int configVersion,
@@ -117,9 +120,45 @@ public record AbberationzConfig(
         }
     }
 
-    public record MermaidConfig(boolean allowRainActivation) {
+    public record MermaidConfig(
+        boolean allowRainActivation,
+        int dryOutTicks,
+        Map<UUID, MermaidStyleConfig> styles
+    ) {
+        public MermaidConfig {
+            if (dryOutTicks < 0) {
+                throw new IllegalArgumentException("dryOutTicks must be >= 0: " + dryOutTicks);
+            }
+            styles = copyStylesImmutable(styles);
+        }
+
+        public MermaidConfig(boolean allowRainActivation) {
+            this(allowRainActivation, 0, Map.of());
+        }
+
         public static MermaidConfig defaults() {
-            return new MermaidConfig(false);
+            return new MermaidConfig(false, 0, Map.of());
+        }
+
+        public MermaidStyleConfig styleFor(UUID playerUuid) {
+            if (playerUuid == null) {
+                return MermaidStyleConfig.DEFAULT;
+            }
+            return styles.getOrDefault(playerUuid, MermaidStyleConfig.DEFAULT);
+        }
+
+        private static Map<UUID, MermaidStyleConfig> copyStylesImmutable(Map<UUID, MermaidStyleConfig> source) {
+            Objects.requireNonNull(source, "styles");
+            if (source.isEmpty()) {
+                return Map.of();
+            }
+            LinkedHashMap<UUID, MermaidStyleConfig> copy = new LinkedHashMap<>(source.size());
+            for (Map.Entry<UUID, MermaidStyleConfig> entry : source.entrySet()) {
+                UUID uuid = Objects.requireNonNull(entry.getKey(), "styles key");
+                MermaidStyleConfig style = Objects.requireNonNull(entry.getValue(), "styles value");
+                copy.put(uuid, style);
+            }
+            return Collections.unmodifiableMap(copy);
         }
     }
 

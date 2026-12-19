@@ -30,6 +30,8 @@ import net.xansidev.ability.config.AbberationzConfig;
 import net.xansidev.ability.config.AbberationzConfig.RoleBindings;
 import net.xansidev.ability.config.AbberationzConfigLoader;
 import net.xansidev.ability.config.ConfigHolder;
+import net.xansidev.ability.mermaid.MermaidPlayerState;
+import net.xansidev.ability.mermaid.MermaidServerService;
 import net.xansidev.ability.net.AbilityResultPayload;
 import net.xansidev.ability.net.CapabilitySnapshotPayload;
 import net.xansidev.ability.net.PerformAbilityPayload;
@@ -329,8 +331,23 @@ public final class AbilityServerService {
                 .append(")");
         if (target != null) {
             Set<AbilityPermission> permissions = config.permissionsFor(target.getUuid());
+            MermaidPlayerState mermaidState = MermaidServerService.stateFor(target.getUuid());
+            String tail = mermaidState.style().tail().isEmpty() ? "default" : mermaidState.style().tail();
             message.append(", player=").append(target.getGameProfile().getName())
-                    .append(", permissions=").append(formatPermissions(permissions));
+                    .append(", permissions=").append(formatPermissions(permissions))
+                    .append(", mermaid(entitled=").append(mermaidState.entitled())
+                    .append(", active=").append(mermaidState.wet())
+                    .append(", dryTicks=").append(mermaidState.dryTicksRemaining())
+                    .append(", rain=").append(config.mermaid().allowRainActivation())
+                    .append(", tail=").append(tail)
+                    .append(", model=").append(mermaidState.style().model())
+                    .append(", permanent=").append(mermaidState.style().permanent())
+                    .append(")");
+        } else {
+            message.append(", mermaid(rain=").append(config.mermaid().allowRainActivation())
+                    .append(", dryOutTicks=").append(config.mermaid().dryOutTicks())
+                    .append(", styles=").append(config.mermaid().styles().size())
+                    .append(")");
         }
         String text = message.toString();
         source.sendFeedback(() -> Text.literal(text), false);
