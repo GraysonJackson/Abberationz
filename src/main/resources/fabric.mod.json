@@ -1,0 +1,35 @@
+{
+    "schemaVersion": 1,
+    "id": "abberationz",
+    "version": "${version}",
+    "name": "abberationz",
+    "description": "Abberationz Mod for roleplay as a builtin.",
+    "authors": [
+        "Xansidev"
+    ],
+    "contact": {
+        "homepage": "https://github.com/XansiOnGit",
+        "sources": "https://github.com/XansiOnGit/abberationz"
+    },
+    "license": "CC0-1.0",
+    "icon": "assets/abberationz/icon.png",
+    "environment": "*",
+    "entrypoints": {
+        "main": [ "net.xansidev.Abberationz" ],
+        "client": [ "net.xansidev.AbberationzClient" ],
+        "fabric-datagen": [
+            "net.xansidev.AbberationzDataGenerator"
+        ]
+    },
+    "mixins": [
+        "abberationz.mixins.json"
+    ],
+    "depends": {
+        "fabricloader": ">=0.20.1",
+        "minecraft": "~1.21.1",
+        "icarus": "*",
+        "trinkets": "*",
+        "java": ">=21",
+        "fabric-api": "*"
+    }
+}

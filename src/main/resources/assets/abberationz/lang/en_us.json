@@ -1,0 +1,11 @@
+{
+  "item.abberationz.fairy_wings": "Fairy Wings",
+  "key.abberationz.charm_wheel": "Charm Animal",
+  "key.categories.abberationz": "Abberationz",
+  "screen.abberationz.charm": "Animal Charm",
+  "screen.abberationz.charm.title": "You whisper to %s…",
+  "screen.abberationz.charm.hint": "Click a choice, or press 1 to 3",
+  "screen.abberationz.charm.flee": "Move away",
+  "screen.abberationz.charm.follow": "Follow me",
+  "screen.abberationz.charm.protect": "Protect me"
+}
