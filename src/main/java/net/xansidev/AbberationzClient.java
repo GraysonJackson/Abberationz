@@ -13,6 +13,7 @@ import net.minecraft.entity.projectile.ProjectileUtil;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
+import net.xansidev.ability.client.AbilityClientNetworking;
 import net.xansidev.client.CharmScreen;
 import net.xansidev.client.FairyWingsModel;
 import org.lwjgl.glfw.GLFW;
@@ -24,6 +25,8 @@ public class AbberationzClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        AbilityClientNetworking.init();
+
         // fairy wings model
         EntityModelLayerRegistry.registerModelLayer(FairyWingsModel.LAYER, FairyWingsModel::getLayerDefinition);
 

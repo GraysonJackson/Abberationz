@@ -55,6 +55,9 @@ dependencies {
 	// Sparkweave needs this at runtime but Modrinth's Maven doesn't pass it along fuck you overly simple boilerplate.
     implementation "net.harawata:appdirs:1.2.2"
 	implementation files("libs/Sparkweave-Common-0.510.0-renderdoc-loader.jar") // had to look for this fucker in their jar's
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 processResources {
@@ -104,4 +107,8 @@ publishing {
         // The repositories here will be used for publishing your artifact, not for
         // retrieving dependencies.
     }
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
 }

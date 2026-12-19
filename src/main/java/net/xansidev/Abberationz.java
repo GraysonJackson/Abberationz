@@ -15,6 +15,8 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.TypedActionResult;
+import net.xansidev.ability.net.AbilityPayloads;
+import net.xansidev.ability.server.AbilityServerService;
 import net.xansidev.network.CharmActionPayload;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,6 +54,9 @@ public class Abberationz implements ModInitializer {
 
             return ActionResult.PASS;
         });
+
+        AbilityPayloads.register();
+        AbilityServerService.init();
 
         // Haunts' animal charm thingy (pain in the ass btw lol) the client sends (animal id, which button), the server does the work because its convenient
         PayloadTypeRegistry.playC2S().register(CharmActionPayload.ID, CharmActionPayload.CODEC);
