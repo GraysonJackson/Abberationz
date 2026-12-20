@@ -9,7 +9,6 @@
 		"GhostyAggroMixin",
 		"AbstractPiglinTargetMixin",
 		"PiglinBruteTargetingMixin",
-		"CrossbowItemInvoker",
 		"ServerPlayNetworkHandlerMixin",
 		"PoeFallDamageMixin"
 	],

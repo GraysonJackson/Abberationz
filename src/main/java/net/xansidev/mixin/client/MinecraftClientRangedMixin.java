@@ -3,6 +3,10 @@ package net.xansidev.mixin.client;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerInteractionManager;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.BowItem;
+import net.minecraft.item.CrossbowItem;
+import net.minecraft.item.Item;
+import net.minecraft.util.Hand;
 import net.xansidev.ability.compulsion.client.ClientCompulsionState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -22,7 +26,9 @@ public abstract class MinecraftClientRangedMixin {
             ClientPlayerInteractionManager interactionManager,
             PlayerEntity player
     ) {
-        if (ClientCompulsionState.isAutomatedRangedUse()) {
+        Item activeItem = player.getActiveItem().getItem();
+        if (ClientCompulsionState.isAutomatedRangedUse() && player.getActiveHand() == Hand.MAIN_HAND
+                && (activeItem instanceof BowItem || activeItem instanceof CrossbowItem)) {
             return;
         }
         interactionManager.stopUsingItem(player);
