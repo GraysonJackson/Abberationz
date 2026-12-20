@@ -9,7 +9,8 @@
 		"GhostyAggroMixin",
 		"AbstractPiglinTargetMixin",
 		"CrossbowItemInvoker",
-		"ServerPlayNetworkHandlerMixin"
+		"ServerPlayNetworkHandlerMixin",
+		"PoeFallDamageMixin"
 	],
 	"client": [
 		"client.K0soHeartMixin",
