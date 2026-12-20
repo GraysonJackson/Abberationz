@@ -6,7 +6,8 @@
 		"PlayerEntityMixin",
 		"ZombieNeutralMixin",
 		"TemptGoalMixin",
-		"GhostyAggroMixin"
+		"GhostyAggroMixin",
+		"AbstractPiglinTargetMixin"
 	],
 	"client": [
 		"client.K0soHeartMixin",

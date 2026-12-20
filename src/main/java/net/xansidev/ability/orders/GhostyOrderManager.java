@@ -129,8 +129,12 @@ public final class GhostyOrderManager {
         ServerTickEvents.END_SERVER_TICK.register(GhostyOrderManager::tickServer);
     }
 
+    public static boolean hasAnyActiveOrder() {
+        return !ACTIVE_CASTER_TARGET_IDS.isEmpty();
+    }
+
     public static boolean shouldSuppressHostileTargeting(MobEntity mob, PlayerEntity target) {
-        if (mob == null || target == null || mob.getWorld().isClient()) {
+        if (ACTIVE_CASTER_TARGET_IDS.isEmpty() || mob == null || target == null || mob.getWorld().isClient()) {
             return false;
         }
         MinecraftServer server = mob.getServer();
@@ -156,6 +160,73 @@ public final class GhostyOrderManager {
                 protectionRadius,
                 tick
         );
+    }
+
+    /**
+     * Clears suppressed player targeting ({@code target}, {@code ATTACK_TARGET}, {@code ANGRY_AT},
+     * navigation, and attacking flag) immediately after a mob's AI tick completes.
+     */
+    public static void clearTargetingIfSuppressed(MobEntity mob) {
+        if (ACTIVE_CASTER_TARGET_IDS.isEmpty() || mob == null || mob.getWorld().isClient()) {
+            return;
+        }
+        MinecraftServer server = mob.getServer();
+        if (server == null) {
+            return;
+        }
+        if (!AbilityServerService.configHolder().get().enabled()) {
+            return;
+        }
+        boolean isCharmed = REGISTRY.orderByTarget(mob.getUuid()).isPresent();
+        if (!isCharmed && !MobOrderSupport.isHostileCandidate(mob)) {
+            return;
+        }
+
+        boolean clearedAttackTarget = false;
+        boolean clearedAny = false;
+
+        LivingEntity directTarget = mob.getTarget();
+        if (directTarget instanceof PlayerEntity targetPlayer
+                && shouldSuppressHostileTargeting(mob, targetPlayer)) {
+            mob.setTarget(null);
+            clearedAttackTarget = true;
+            clearedAny = true;
+        }
+
+        Brain<?> brain = mob.getBrain();
+        boolean hasRemainingAttackTarget = false;
+        if (brain != null) {
+            Optional<LivingEntity> attackTarget = MobOrderSupport.getIfRegistered(brain, MemoryModuleType.ATTACK_TARGET);
+            if (attackTarget.isPresent()) {
+                if (attackTarget.get() instanceof PlayerEntity brainTargetPlayer
+                        && shouldSuppressHostileTargeting(mob, brainTargetPlayer)) {
+                    MobOrderSupport.forgetIfRegistered(brain, MemoryModuleType.ATTACK_TARGET);
+                    clearedAttackTarget = true;
+                    clearedAny = true;
+                } else {
+                    hasRemainingAttackTarget = true;
+                }
+            }
+
+            Optional<UUID> angryAt = MobOrderSupport.getIfRegistered(brain, MemoryModuleType.ANGRY_AT);
+            if (angryAt.isPresent()) {
+                PlayerEntity angryPlayer = mob.getWorld().getPlayerByUuid(angryAt.get());
+                if (angryPlayer != null && shouldSuppressHostileTargeting(mob, angryPlayer)) {
+                    MobOrderSupport.forgetIfRegistered(brain, MemoryModuleType.ANGRY_AT);
+                    clearedAny = true;
+                }
+            }
+        }
+
+        if (clearedAny && !hasRemainingAttackTarget) {
+            EntityNavigation nav = mob.getNavigation();
+            if (nav != null) {
+                nav.stop();
+            }
+        }
+        if (clearedAttackTarget && !hasRemainingAttackTarget) {
+            mob.setAttacking(false);
+        }
     }
 
     public static AbilityResultCode validateAndInstallOrder(
@@ -608,23 +679,29 @@ public final class GhostyOrderManager {
     }
 
     private static void clearTargetingOnCaster(MobEntity mob, ServerPlayerEntity caster) {
+        boolean clearedAttackTarget = false;
         if (mob.getTarget() == caster) {
             mob.setTarget(null);
-            EntityNavigation nav = mob.getNavigation();
-            if (nav != null) {
-                nav.stop();
-            }
+            clearedAttackTarget = true;
         }
         Brain<?> brain = mob.getBrain();
         if (brain != null) {
             Optional<LivingEntity> attackTarget = MobOrderSupport.getIfRegistered(brain, MemoryModuleType.ATTACK_TARGET);
             if (attackTarget.isPresent() && attackTarget.get() == caster) {
                 MobOrderSupport.forgetIfRegistered(brain, MemoryModuleType.ATTACK_TARGET);
+                clearedAttackTarget = true;
             }
             Optional<UUID> angryAt = MobOrderSupport.getIfRegistered(brain, MemoryModuleType.ANGRY_AT);
             if (angryAt.isPresent() && angryAt.get().equals(caster.getUuid())) {
                 MobOrderSupport.forgetIfRegistered(brain, MemoryModuleType.ANGRY_AT);
             }
+        }
+        if (clearedAttackTarget) {
+            EntityNavigation nav = mob.getNavigation();
+            if (nav != null) {
+                nav.stop();
+            }
+            mob.setAttacking(false);
         }
     }
 
