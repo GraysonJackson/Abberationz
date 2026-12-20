@@ -21,6 +21,10 @@ import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
 import net.xansidev.Abberationz;
 import net.xansidev.ability.AbilityAction;
 import net.xansidev.ability.AbilityPermission;
@@ -36,6 +40,7 @@ import net.xansidev.ability.net.AbilityResultPayload;
 import net.xansidev.ability.net.CapabilitySnapshotPayload;
 import net.xansidev.ability.net.PerformAbilityPayload;
 import net.xansidev.ability.net.SelectTargetPayload;
+import net.xansidev.ability.orders.GhostyOrderManager;
 import net.xansidev.ability.server.AbilityRequestValidator.ValidationResult;
 import net.xansidev.ability.server.AbilityValidationContext.TargetSnapshot;
 
@@ -236,11 +241,42 @@ public final class AbilityServerService {
 
         ValidationResult result = AbilityRequestValidator.validate(ctx, SESSION, casterUuid);
         if (result.accepted()) {
-            // Phase 1 intentionally performs validation only: no gameplay execution, no cooldown consumption.
-            if (payload.requestId() > 0) {
-                SESSION.recordRequest(casterUuid, payload.requestId());
+            AbilityAction action = result.action();
+            switch (action) {
+                case ORDER_RELEASE -> {
+                    AbilityResultCode code = GhostyOrderManager.releaseForCaster(player);
+                    if (payload.requestId() > 0) {
+                        SESSION.recordRequest(casterUuid, payload.requestId());
+                    }
+                    sendResult(player, payload.actionWireId(), code, payload.requestId(), 0);
+                }
+                case ORDER_MOVE_AWAY, ORDER_FOLLOW_ME, ORDER_PROTECT_ME, ORDER_ATTACK -> {
+                    Entity resolvedTarget = player.getServerWorld().getEntityById(payload.targetEntityId());
+                    AbilityResultCode code = GhostyOrderManager.validateAndInstallOrder(
+                            player,
+                            action,
+                            resolvedTarget,
+                            config,
+                            serverTick
+                    );
+                    int cooldown = 0;
+                    if (code.accepted()) {
+                        cooldown = config.orders().cooldownTicks();
+                        SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
+                        if (payload.requestId() > 0) {
+                            SESSION.recordRequest(casterUuid, payload.requestId());
+                        }
+                    }
+                    sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
+                }
+                default -> {
+                    // Phase 4/5 abilities remain validation-only with zero cooldown consumption.
+                    if (payload.requestId() > 0) {
+                        SESSION.recordRequest(casterUuid, payload.requestId());
+                    }
+                    sendResult(player, payload.actionWireId(), AbilityResultCode.PHASE_UNAVAILABLE, payload.requestId(), 0);
+                }
             }
-            sendResult(player, payload.actionWireId(), AbilityResultCode.PHASE_UNAVAILABLE, payload.requestId(), 0);
         } else {
             sendResult(
                     player,
@@ -283,9 +319,25 @@ public final class AbilityServerService {
                 caster.squaredDistanceTo(target),
                 target.getUuid().equals(casterUuid),
                 allowedByPolicy,
-                caster.canSee(target),
+                hasClearLineOfSight(caster, target),
                 clientCompatible
         );
+    }
+
+    private static boolean hasClearLineOfSight(ServerPlayerEntity caster, Entity target) {
+        if (!caster.canSee(target)) {
+            return false;
+        }
+        Vec3d eyePos = caster.getEyePos();
+        Vec3d targetCenter = target.getBoundingBox().getCenter();
+        BlockHitResult hit = caster.getServerWorld().raycast(new RaycastContext(
+                eyePos,
+                targetCenter,
+                RaycastContext.ShapeType.COLLIDER,
+                RaycastContext.FluidHandling.NONE,
+                caster
+        ));
+        return hit.getType() == HitResult.Type.MISS;
     }
 
     private static boolean isAllowedByPolicy(MinecraftServer server, int actionWireId, Entity target) {
@@ -342,11 +394,16 @@ public final class AbilityServerService {
                     .append(", tail=").append(tail)
                     .append(", model=").append(mermaidState.style().model())
                     .append(", permanent=").append(mermaidState.style().permanent())
+                    .append(")")
+                    .append(", order(")
+                    .append(GhostyOrderManager.statusSummary(target.getUuid(), source.getServer().getTicks()))
                     .append(")");
         } else {
             message.append(", mermaid(rain=").append(config.mermaid().allowRainActivation())
                     .append(", dryOutTicks=").append(config.mermaid().dryOutTicks())
                     .append(", styles=").append(config.mermaid().styles().size())
+                    .append(")")
+                    .append(", orders(active=").append(GhostyOrderManager.activeOrderCount())
                     .append(")");
         }
         String text = message.toString();

@@ -17,6 +17,7 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.TypedActionResult;
 import net.xansidev.ability.mermaid.MermaidServerService;
 import net.xansidev.ability.net.AbilityPayloads;
+import net.xansidev.ability.orders.GhostyOrderManager;
 import net.xansidev.ability.server.AbilityServerService;
 import net.xansidev.network.CharmActionPayload;
 import org.slf4j.Logger;
@@ -59,6 +60,7 @@ public class Abberationz implements ModInitializer {
         AbilityPayloads.register();
         AbilityServerService.init();
         MermaidServerService.init();
+        GhostyOrderManager.init();
 
         // Haunts' animal charm thingy (pain in the ass btw lol) the client sends (animal id, which button), the server does the work because its convenient
         PayloadTypeRegistry.playC2S().register(CharmActionPayload.ID, CharmActionPayload.CODEC);

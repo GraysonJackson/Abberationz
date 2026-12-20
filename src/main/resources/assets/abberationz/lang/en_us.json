@@ -36,5 +36,18 @@
   "abberationz.ability.permission.mermaid": "Mermaid",
   "abberationz.ability.permission.ghostyOrders": "Ghosty Orders",
   "abberationz.ability.permission.ghostyShriek": "Ghosty Shriek",
-  "abberationz.ability.permission.baaashiFire": "Baaashi Fire"
+  "abberationz.ability.permission.baaashiFire": "Baaashi Fire",
+  "screen.abberationz.ghosty.title": "Order %s",
+  "screen.abberationz.ghosty.release_only": "Release Active Order",
+  "screen.abberationz.ghosty.hint": "Click a choice, or press 1 to 5",
+  "screen.abberationz.ghosty.active": "Active: %s (%ss)",
+  "screen.abberationz.ghosty.no_target": "No visible target in range (6 blocks)",
+  "screen.abberationz.ghosty.sending": "Sending order…",
+  "screen.abberationz.ghosty.move_away": "Move away",
+  "screen.abberationz.ghosty.follow_me": "Follow me",
+  "screen.abberationz.ghosty.protect_me": "Protect me",
+  "screen.abberationz.ghosty.attack": "Attack",
+  "screen.abberationz.ghosty.release": "Release",
+  "screen.abberationz.ghosty.target_gone": "Target is no longer available",
+  "screen.abberationz.ghosty.player_pending": "Player target orders are pending server support"
 }
