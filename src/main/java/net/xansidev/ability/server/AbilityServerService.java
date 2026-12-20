@@ -36,6 +36,7 @@ import net.xansidev.ability.config.AbberationzConfig;
 import net.xansidev.ability.config.AbberationzConfig.RoleBindings;
 import net.xansidev.ability.config.AbberationzConfigLoader;
 import net.xansidev.ability.config.ConfigHolder;
+import net.xansidev.ability.fire.BaaashiFireService;
 import net.xansidev.ability.mermaid.MermaidPlayerState;
 import net.xansidev.ability.mermaid.MermaidServerService;
 import net.xansidev.ability.net.AbilityResultPayload;
@@ -289,8 +290,31 @@ public final class AbilityServerService {
                     }
                     sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
                 }
+                case BAAASHI_FIREBALL -> {
+                    AbilityResultCode code = BaaashiFireService.performFireball(player, config, serverTick);
+                    int cooldown = 0;
+                    if (code.accepted()) {
+                        cooldown = config.fireball().cooldownTicks();
+                        SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
+                        if (payload.requestId() > 0) {
+                            SESSION.recordRequest(casterUuid, payload.requestId());
+                        }
+                    }
+                    sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
+                }
+                case BAAASHI_IGNITION_BURST -> {
+                    AbilityResultCode code = BaaashiFireService.performIgnitionBurst(player, config, serverTick);
+                    int cooldown = 0;
+                    if (code.accepted()) {
+                        cooldown = config.ignitionBurst().cooldownTicks();
+                        SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
+                        if (payload.requestId() > 0) {
+                            SESSION.recordRequest(casterUuid, payload.requestId());
+                        }
+                    }
+                    sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
+                }
                 default -> {
-                    // Phase 5 abilities (BAAASHI_FIREBALL, BAAASHI_IGNITION_BURST) remain validation-only with zero cooldown consumption.
                     if (payload.requestId() > 0) {
                         SESSION.recordRequest(casterUuid, payload.requestId());
                     }

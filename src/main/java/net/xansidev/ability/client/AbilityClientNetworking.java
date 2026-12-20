@@ -12,6 +12,8 @@ import net.xansidev.Abberationz;
 import net.xansidev.ability.AbilityPermission;
 import net.xansidev.ability.compulsion.PlayerCompulsionPayload;
 import net.xansidev.ability.compulsion.client.ClientCompulsionState;
+import net.xansidev.ability.fire.FireBurstEffectPayload;
+import net.xansidev.ability.fire.client.BaaashiFireClientHandler;
 import net.xansidev.ability.mermaid.MermaidStatePayload;
 import net.xansidev.ability.mermaid.client.ClientMermaidState;
 import net.xansidev.ability.net.AbilityPresentationPayload;
@@ -68,6 +70,7 @@ public final class AbilityClientNetworking {
                             payload.cooldownRemainingTicks()
                     ));
                     ShriekClientHandler.handleResult(payload);
+                    BaaashiFireClientHandler.handleResult(payload);
                     Consumer<AbilityResultPayload> listener = RESULT_LISTENER.get();
                     if (listener != null) {
                         listener.accept(payload);
@@ -88,6 +91,8 @@ public final class AbilityClientNetworking {
                 context.client().execute(() -> ClientCompulsionState.update(payload)));
 
         ClientPlayNetworking.registerGlobalReceiver(ShriekBeamPayload.ID, ShriekClientHandler::handleBeam);
+
+        ClientPlayNetworking.registerGlobalReceiver(FireBurstEffectPayload.ID, BaaashiFireClientHandler::handleBurstEffect);
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             ClientWorld currentWorld = client.world;
