@@ -47,11 +47,8 @@ public final class PoeDoubleJumpService {
         }
         initialized = true;
 
-        ServerPlayNetworking.registerGlobalReceiver(PoeDoubleJumpPayload.ID, (payload, context) -> {
-            MinecraftServer server = context.server();
-            ServerPlayerEntity player = context.player();
-            server.execute(() -> handleBoostRequest(server, player, payload));
-        });
+        ServerPlayNetworking.registerGlobalReceiver(PoeDoubleJumpPayload.ID, (payload, context) ->
+                handleBoostRequest(context.server(), context.player(), payload));
 
         ServerTickEvents.END_SERVER_TICK.register(PoeDoubleJumpService::tickServer);
 
@@ -105,6 +102,10 @@ public final class PoeDoubleJumpService {
         );
 
         return adjusted;
+    }
+
+    public static void clearAfterLanding(ServerPlayerEntity player) {
+        ACTIVE_BOOSTS.remove(player.getUuid());
     }
 
     private static void handleBoostRequest(

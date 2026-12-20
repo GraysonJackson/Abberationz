@@ -10,7 +10,8 @@
 		"AbstractPiglinTargetMixin",
 		"PiglinBruteTargetingMixin",
 		"ServerPlayNetworkHandlerMixin",
-		"PoeFallDamageMixin"
+		"PoeFallDamageMixin",
+		"PoeLandingMixin"
 	],
 	"client": [
 		"client.K0soHeartMixin",
