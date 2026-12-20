@@ -24,6 +24,7 @@ import net.xansidev.ability.AbilityProtocol;
 import net.xansidev.ability.client.AbilityClientNetworking;
 import net.xansidev.ability.client.ClientAbilityState;
 import net.xansidev.ability.compulsion.client.CompulsionHudOverlay;
+import net.xansidev.ability.fire.client.BaaashiFireClientHandler;
 import net.xansidev.ability.orders.client.ClientGhostyOrderState;
 import net.xansidev.ability.orders.client.GhostyOrderScreen;
 import net.xansidev.ability.shriek.client.ShriekClientHandler;
@@ -40,6 +41,7 @@ public class AbberationzClient implements ClientModInitializer {
     public void onInitializeClient() {
         AbilityClientNetworking.init();
         ShriekClientHandler.init();
+        BaaashiFireClientHandler.init();
         CompulsionHudOverlay.init();
 
         // fairy wings model

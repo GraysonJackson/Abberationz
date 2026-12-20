@@ -7,10 +7,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.input.Input;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.util.math.Vec3d;
 import net.xansidev.AnimalCharmerHelper;
+import net.xansidev.ability.AbilityProtocol;
+import net.xansidev.ability.poe.PoeDoubleJumpPayload;
 
 // I bound animal charmer helper to poe so ill just use that for double jump aswell.
 
@@ -55,6 +58,9 @@ public abstract class DoubleJumpMixin {
             double newY = Math.max(v.y, AIR_JUMP_VELOCITY);
             self.setVelocity(v.x * HORIZONTAL_BOOST, newY, v.z * HORIZONTAL_BOOST);
             abberationz$airJumpsUsed++;
+            if (ClientPlayNetworking.canSend(PoeDoubleJumpPayload.ID)) {
+                ClientPlayNetworking.send(new PoeDoubleJumpPayload(AbilityProtocol.PROTOCOL_VERSION));
+            }
         }
     }
 }

@@ -21,7 +21,8 @@ public record PlayerCompulsionPayload(
         boolean allowJump,
         boolean hasCombatAim,
         float combatYaw,
-        float combatPitch
+        float combatPitch,
+        boolean automatedRangedUse
 ) implements CustomPayload {
     public static final int MAX_SOURCE_NAME_LENGTH = 64;
 
@@ -50,7 +51,8 @@ public record PlayerCompulsionPayload(
                 false,
                 false,
                 0.0f,
-                0.0f
+                0.0f,
+                false
         );
     }
 
@@ -69,6 +71,7 @@ public record PlayerCompulsionPayload(
         PacketCodecs.BOOL.encode(buf, hasCombatAim);
         buf.writeFloat(combatYaw);
         buf.writeFloat(combatPitch);
+        PacketCodecs.BOOL.encode(buf, automatedRangedUse);
     }
 
     private static PlayerCompulsionPayload read(RegistryByteBuf buf) {
@@ -86,7 +89,8 @@ public record PlayerCompulsionPayload(
                 PacketCodecs.BOOL.decode(buf),
                 PacketCodecs.BOOL.decode(buf),
                 buf.readFloat(),
-                buf.readFloat()
+                buf.readFloat(),
+                PacketCodecs.BOOL.decode(buf)
         );
     }
 

@@ -53,5 +53,9 @@
   "key.abberationz.shriek": "Warden Shriek",
   "hud.abberationz.compelled.label": "Compelled: %s by %s (%ss)",
   "hud.abberationz.compelled.paused": " (paused)",
-  "screen.abberationz.ghosty.player_notice": "Target is a player (requires Abberationz client)"
+  "screen.abberationz.ghosty.player_notice": "Target is a player (requires Abberationz client)",
+  "abberationz.ability.compulsion.no_ammo": "%s has no ammo for %s",
+  "key.abberationz.fireball": "Baaashi Fireball",
+  "key.abberationz.ignition_burst": "Baaashi Ignition Burst",
+  "entity.abberationz.baaashi_fireball": "Baaashi Fireball"
 }

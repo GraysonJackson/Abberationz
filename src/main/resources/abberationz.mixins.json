@@ -6,13 +6,19 @@
 		"PlayerEntityMixin",
 		"ZombieNeutralMixin",
 		"TemptGoalMixin",
-		"GhostyAggroMixin"
+		"GhostyAggroMixin",
+		"AbstractPiglinTargetMixin",
+		"PiglinBruteTargetingMixin",
+		"ServerPlayNetworkHandlerMixin",
+		"PoeFallDamageMixin",
+		"PoeLandingMixin"
 	],
 	"client": [
 		"client.K0soHeartMixin",
 		"client.DoubleJumpMixin",
 		"client.FairyWingsLayerMixin",
-		"client.CompulsionInputMixin"
+		"client.CompulsionInputMixin",
+		"client.MinecraftClientRangedMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

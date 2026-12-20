@@ -10,8 +10,6 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.component.type.ChargedProjectilesComponent;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.decoration.ArmorStandEntity;
@@ -21,12 +19,12 @@ import net.minecraft.item.BowItem;
 import net.minecraft.item.CrossbowItem;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
 import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.scoreboard.AbstractTeam;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.Text;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -65,6 +63,7 @@ public final class PlayerCompulsionManager {
     private static final long MELEE_MIN_INTERVAL_TICKS = 10L;
     private static final long CROSSBOW_MIN_INTERVAL_TICKS = 20L;
     private static final long BOW_FULL_DRAW_TICKS = 20L;
+    private static final long NO_AMMO_FEEDBACK_INTERVAL_TICKS = 60L;
     private static final double RANGED_STOP_DISTANCE_SQ = 10.0 * 10.0;
     private static final double WAYPOINT_CHANGE_SQ = 0.25 * 0.25;
     private static final float AIM_CHANGE_DEGREES = 2.0f;
@@ -91,11 +90,12 @@ public final class PlayerCompulsionManager {
         final OrderKind kind;
         long lastRemainingTicks;
 
-        boolean startedBowDraw;
-        long bowDrawStartTick = -1L;
-        Item bowDrawItem;
+        boolean automatedRangedUse;
+        ItemStack rangedStartStack;
+        int rangedStartSlot = -1;
         long lastMeleeAttackTick = -1L;
         long lastCrossbowShotTick = -1L;
+        long lastNoAmmoFeedbackTick = -1L;
 
         Vec3d lastProgressPos;
         long lastProgressTick;
@@ -110,6 +110,7 @@ public final class PlayerCompulsionManager {
         boolean lastHasCombatAim;
         float lastCombatYaw;
         float lastCombatPitch;
+        boolean lastAutomatedRangedUse;
 
         PlayerOrderState(OrderRecord order, String casterName, Vec3d initialPos, long tick) {
             this.revision = order.revision();
@@ -122,10 +123,24 @@ public final class PlayerCompulsionManager {
             this.lastProgressTick = tick;
         }
 
-        void clearBowDraw() {
-            this.startedBowDraw = false;
-            this.bowDrawStartTick = -1L;
-            this.bowDrawItem = null;
+        void clearRangedState() {
+            this.automatedRangedUse = false;
+            this.rangedStartStack = null;
+            this.rangedStartSlot = -1;
+        }
+
+        boolean isRangedUseCurrent(ServerPlayerEntity player) {
+            return automatedRangedUse && player.isUsingItem()
+                    && player.getActiveHand() == Hand.MAIN_HAND
+                    && player.getInventory().selectedSlot == rangedStartSlot
+                    && player.getMainHandStack() == rangedStartStack
+                    && player.getActiveItem() == rangedStartStack;
+        }
+
+        boolean ownsActiveRangedUse(ServerPlayerEntity player) {
+            return automatedRangedUse && player.isUsingItem()
+                    && player.getActiveHand() == Hand.MAIN_HAND
+                    && player.getActiveItem().getItem() == rangedStartStack.getItem();
         }
     }
 
@@ -155,6 +170,21 @@ public final class PlayerCompulsionManager {
         }
         PlayerOrderState state = ACTIVE_STATES.get(targetUuid);
         return state != null && state.revision == revision;
+    }
+
+    public static boolean suppressAutomatedRangedRelease(ServerPlayerEntity player) {
+        if (player == null) {
+            return false;
+        }
+        PlayerOrderState state = ACTIVE_STATES.get(player.getUuid());
+        if (state == null || !state.ownsActiveRangedUse(player)) {
+            return false;
+        }
+        // A release packet could arrive before the order tick notices a changed stack.
+        if (!state.isRangedUseCurrent(player)) {
+            clearRangedUseIfActive(player, state);
+        }
+        return true;
     }
 
     public static InstallOutcome validateAndInstallOrder(
@@ -234,6 +264,8 @@ public final class PlayerCompulsionManager {
         OrderRecord installed = install.installedOrder();
         String casterName = caster.getGameProfile().getName();
         PlayerOrderState state = new PlayerOrderState(installed, casterName, target.getPos(), serverTick);
+        // Cancel any old draw before its state is replaced, without releasing a shot.
+        clearRangedUseIfActive(target, ACTIVE_STATES.get(target.getUuid()));
         ACTIVE_STATES.put(target.getUuid(), state);
 
         // Compute and send initial intent immediately on start.
@@ -281,7 +313,7 @@ public final class PlayerCompulsionManager {
                 || target.isSpectator();
 
         if (paused) {
-            clearBowDrawIfStarted(target, state);
+            clearRangedUseIfActive(target, state);
             maybeSendUpdate(target, order, state, MotionIntent.NONE, true, tick);
             return false;
         }
@@ -290,6 +322,7 @@ public final class PlayerCompulsionManager {
         boolean completed = false;
         switch (order.kind()) {
             case MOVE_AWAY -> {
+                clearRangedUseIfActive(target, state);
                 intent = stepMoveAway(world, caster, target, order);
                 completed = intent == null;
                 if (intent == null) {
@@ -297,7 +330,7 @@ public final class PlayerCompulsionManager {
                 }
             }
             case FOLLOW_ME -> {
-                clearBowDrawIfStarted(target, state);
+                clearRangedUseIfActive(target, state);
                 intent = stepFollow(world, caster, target, order, state, FOLLOW_STOP_DISTANCE, tick);
             }
             case PROTECT_ME -> {
@@ -311,7 +344,7 @@ public final class PlayerCompulsionManager {
                 }
             }
             default -> {
-                clearBowDrawIfStarted(target, state);
+                clearRangedUseIfActive(target, state);
                 intent = MotionIntent.NONE;
             }
         }
@@ -349,7 +382,7 @@ public final class PlayerCompulsionManager {
             target = server.getPlayerManager().getPlayer(order.targetUuid());
         }
 
-        clearBowDrawIfStarted(target, existing);
+        clearRangedUseIfActive(target, existing);
 
         if (sendInactivePayload && target != null && ServerPlayNetworking.canSend(target, PlayerCompulsionPayload.ID)) {
             ServerPlayNetworking.send(target, PlayerCompulsionPayload.inactive(order.revision()));
@@ -372,7 +405,7 @@ public final class PlayerCompulsionManager {
             ServerPlayerEntity target = server != null
                     ? server.getPlayerManager().getPlayer(state.targetUuid)
                     : null;
-            clearBowDrawIfStarted(target, state);
+            clearRangedUseIfActive(target, state);
             if (target != null && ServerPlayNetworking.canSend(target, PlayerCompulsionPayload.ID)) {
                 ServerPlayNetworking.send(target, PlayerCompulsionPayload.inactive(state.revision));
             }
@@ -530,7 +563,7 @@ public final class PlayerCompulsionManager {
 
         if (threat == null) {
             order.setActiveProtectThreatUuid(null);
-            clearBowDrawIfStarted(target, state);
+            clearRangedUseIfActive(target, state);
             return stepFollow(world, caster, target, order, state, FOLLOW_STOP_DISTANCE, tick);
         }
 
@@ -548,18 +581,18 @@ public final class PlayerCompulsionManager {
     ) {
         UUID victimUuid = order.capturedVictimUuid();
         if (victimUuid == null) {
-            clearBowDrawIfStarted(target, state);
+            clearRangedUseIfActive(target, state);
             return null;
         }
         Entity entity = world.getEntity(victimUuid);
         if (!(entity instanceof LivingEntity victim) || !isEligiblePlayerCombatVictim(caster, target, victim)) {
-            clearBowDrawIfStarted(target, state);
+            clearRangedUseIfActive(target, state);
             return null;
         }
 
         double distSq = target.squaredDistanceTo(victim);
         double reach = target.getEntityInteractionRange();
-        boolean holdingRanged = isHoldingUsableRanged(target);
+        boolean holdingRanged = isHoldingRangedWeapon(target);
         double engageRangeSq = holdingRanged ? RANGED_STOP_DISTANCE_SQ : (reach + 1.0) * (reach + 1.0);
         boolean approached = distSq <= engageRangeSq
                 || distSq < order.lastDistanceSq() - 0.01
@@ -571,7 +604,7 @@ public final class PlayerCompulsionManager {
             if (order.noApproachSinceTick() < 0L) {
                 order.setNoApproachSinceTick(tick);
             } else if (tick - order.noApproachSinceTick() >= NO_APPROACH_GRACE_TICKS) {
-                clearBowDrawIfStarted(target, state);
+                clearRangedUseIfActive(target, state);
                 return null;
             }
         }
@@ -593,7 +626,7 @@ public final class PlayerCompulsionManager {
     ) {
         // Recheck eligibility right before any combat action.
         if (!isEligiblePlayerCombatVictim(caster, target, victim)) {
-            clearBowDrawIfStarted(target, state);
+            clearRangedUseIfActive(target, state);
             return MotionIntent.NONE;
         }
 
@@ -610,59 +643,73 @@ public final class PlayerCompulsionManager {
         ItemStack mainHand = target.getMainHandStack();
         Item item = mainHand.getItem();
 
+        if (state.automatedRangedUse && !state.isRangedUseCurrent(target)) {
+            clearRangedUseIfActive(target, state);
+            Abberationz.LOGGER.info(
+                    "Abberationz player compulsion ranged use cancelled: target={}, reason=slot_or_item_changed",
+                    target.getGameProfile().getName()
+            );
+        }
+
         boolean stopForRanged = false;
-        if (item instanceof CrossbowItem crossbow && CrossbowItem.isCharged(mainHand)) {
-            clearBowDrawIfStarted(target, state);
-            if (hasLos) {
-                stopForRanged = target.squaredDistanceTo(victim) <= RANGED_STOP_DISTANCE_SQ;
-                if (state.lastCrossbowShotTick < 0L || tick - state.lastCrossbowShotTick >= CROSSBOW_MIN_INTERVAL_TICKS) {
-                    ChargedProjectilesComponent charged = mainHand.get(DataComponentTypes.CHARGED_PROJECTILES);
-                    float speed = (charged != null && charged.contains(Items.FIREWORK_ROCKET)) ? 1.6f : 3.15f;
-                    shootWithTemporaryAim(target, aimYaw, aimPitch, () ->
-                            crossbow.shootAll(world, target, Hand.MAIN_HAND, mainHand, speed, 1.0f, null));
+        if (item instanceof CrossbowItem || item instanceof BowItem) {
+            stopForRanged = target.squaredDistanceTo(victim) <= RANGED_STOP_DISTANCE_SQ;
+            if (item instanceof CrossbowItem && CrossbowItem.isCharged(mainHand)) {
+                clearRangedUseIfActive(target, state);
+                if (hasLos && !target.isUsingItem() && (state.lastCrossbowShotTick < 0L
+                        || tick - state.lastCrossbowShotTick >= CROSSBOW_MIN_INTERVAL_TICKS)) {
+                    shootWithTemporaryAim(target, aimYaw, aimPitch, () -> mainHand.use(world, target, Hand.MAIN_HAND));
                     state.lastCrossbowShotTick = tick;
                     order.setLastAttackTick(tick);
                     Abberationz.LOGGER.info(
-                            "Abberationz player compulsion crossbow shot: target={}, victim={}, speed={}",
-                            target.getGameProfile().getName(),
-                            victim.getName().getString(),
-                            speed
-                    );
-                }
-            }
-        } else if (item instanceof BowItem bow && !target.getProjectileType(mainHand).isEmpty()) {
-            if (!hasLos) {
-                clearBowDrawIfStarted(target, state);
-            } else {
-                stopForRanged = target.squaredDistanceTo(victim) <= RANGED_STOP_DISTANCE_SQ;
-                if (!state.startedBowDraw) {
-                    if (!target.isUsingItem()) {
-                        target.setCurrentHand(Hand.MAIN_HAND);
-                        state.startedBowDraw = true;
-                        state.bowDrawStartTick = tick;
-                        state.bowDrawItem = item;
-                    }
-                } else if (!target.isUsingItem()
-                        || target.getActiveHand() != Hand.MAIN_HAND
-                        || target.getActiveItem().getItem() != state.bowDrawItem
-                        || mainHand.getItem() != state.bowDrawItem) {
-                    state.clearBowDraw();
-                } else if (tick - state.bowDrawStartTick >= BOW_FULL_DRAW_TICKS) {
-                    int remainingUseTicks = target.getItemUseTimeLeft();
-                    shootWithTemporaryAim(target, aimYaw, aimPitch, () ->
-                            bow.onStoppedUsing(mainHand, world, target, remainingUseTicks));
-                    target.clearActiveItem();
-                    state.clearBowDraw();
-                    order.setLastAttackTick(tick);
-                    Abberationz.LOGGER.info(
-                            "Abberationz player compulsion bow shot: target={}, victim={}",
+                            "Abberationz player compulsion crossbow shot: target={}, victim={}",
                             target.getGameProfile().getName(),
                             victim.getName().getString()
                     );
                 }
+            } else if (target.getProjectileType(mainHand).isEmpty()) {
+                clearRangedUseIfActive(target, state);
+                notifyNoAmmo(caster, target, mainHand, tick, state);
+            } else if (!hasLos) {
+                clearRangedUseIfActive(target, state);
+            } else if (!state.automatedRangedUse) {
+                if (!target.isUsingItem()) {
+                    // Start through vanilla use so the crossbow resets its charging sounds.
+                    mainHand.use(world, target, Hand.MAIN_HAND);
+                    if (target.isUsingItem() && target.getActiveHand() == Hand.MAIN_HAND) {
+                        state.automatedRangedUse = true;
+                        state.rangedStartStack = mainHand;
+                        state.rangedStartSlot = target.getInventory().selectedSlot;
+                        Abberationz.LOGGER.info(
+                                "Abberationz player compulsion ranged use started: target={}, item={}",
+                                target.getGameProfile().getName(),
+                                item
+                        );
+                    }
+                }
+            } else if (item instanceof CrossbowItem) {
+                if (target.getItemUseTime() >= CrossbowItem.getPullTime(mainHand, target)) {
+                    target.stopUsingItem();
+                    state.clearRangedState();
+                    if (CrossbowItem.isCharged(mainHand)) {
+                        Abberationz.LOGGER.info("Abberationz player compulsion crossbow loaded: target={}, victim={}",
+                                target.getGameProfile().getName(), victim.getName().getString());
+                    } else {
+                        notifyNoAmmo(caster, target, mainHand, tick, state);
+                    }
+                }
+            } else if (target.getItemUseTime() >= BOW_FULL_DRAW_TICKS) {
+                shootWithTemporaryAim(target, aimYaw, aimPitch, target::stopUsingItem);
+                state.clearRangedState();
+                order.setLastAttackTick(tick);
+                Abberationz.LOGGER.info(
+                        "Abberationz player compulsion bow shot: target={}, victim={}",
+                        target.getGameProfile().getName(),
+                        victim.getName().getString()
+                );
             }
         } else {
-            clearBowDrawIfStarted(target, state);
+            clearRangedUseIfActive(target, state);
             double reach = target.getEntityInteractionRange();
             boolean inReach = isWithinMeleeReach(target, victim, reach);
             boolean cooldownReady = target.getAttackCooldownProgress(0.5f) >= 0.9f
@@ -715,13 +762,36 @@ public final class PlayerCompulsionManager {
         }
     }
 
-    private static boolean isHoldingUsableRanged(ServerPlayerEntity player) {
-        ItemStack stack = player.getMainHandStack();
-        Item item = stack.getItem();
-        if (item instanceof CrossbowItem && CrossbowItem.isCharged(stack)) {
-            return true;
+    private static boolean isHoldingRangedWeapon(ServerPlayerEntity player) {
+        Item item = player.getMainHandStack().getItem();
+        return item instanceof BowItem || item instanceof CrossbowItem;
+    }
+
+    private static void notifyNoAmmo(
+            ServerPlayerEntity caster,
+            ServerPlayerEntity target,
+            ItemStack weapon,
+            long tick,
+            PlayerOrderState state
+    ) {
+        if (state.lastNoAmmoFeedbackTick >= 0L && tick - state.lastNoAmmoFeedbackTick < NO_AMMO_FEEDBACK_INTERVAL_TICKS) {
+            return;
         }
-        return item instanceof BowItem && !player.getProjectileType(stack).isEmpty();
+        state.lastNoAmmoFeedbackTick = tick;
+        String targetName = target.getGameProfile().getName();
+        String weaponName = weapon.getName().getString();
+        if (caster != null && caster.isAlive() && !caster.isRemoved()) {
+            caster.sendMessage(
+                    Text.translatable("abberationz.ability.compulsion.no_ammo", targetName, weaponName),
+                    true
+            );
+        }
+        Abberationz.LOGGER.info(
+                "Abberationz player compulsion no_ammo: caster={}, target={}, item={}",
+                state.casterName.isEmpty() ? state.casterUuid : state.casterName,
+                targetName,
+                weapon.getItem()
+        );
     }
 
     private static boolean isWithinMeleeReach(ServerPlayerEntity player, LivingEntity victim, double reach) {
@@ -819,17 +889,14 @@ public final class PlayerCompulsionManager {
         return team == null || !team.isFriendlyFireAllowed();
     }
 
-    private static void clearBowDrawIfStarted(ServerPlayerEntity target, PlayerOrderState state) {
-        if (state == null || !state.startedBowDraw) {
+    private static void clearRangedUseIfActive(ServerPlayerEntity target, PlayerOrderState state) {
+        if (state == null || !state.automatedRangedUse) {
             return;
         }
-        if (target != null && target.isUsingItem() && target.getActiveHand() == Hand.MAIN_HAND) {
-            ItemStack active = target.getActiveItem();
-            if (state.bowDrawItem == null || active.getItem() == state.bowDrawItem) {
-                target.clearActiveItem();
-            }
+        if (target != null && state.ownsActiveRangedUse(target)) {
+            target.clearActiveItem();
         }
-        state.clearBowDraw();
+        state.clearRangedState();
     }
 
     private static boolean updateProgress(Vec3d currentPos, PlayerOrderState state, long tick) {
@@ -947,7 +1014,8 @@ public final class PlayerCompulsionManager {
         boolean changed = paused != state.lastPaused
                 || intent.hasWaypoint() != state.lastHasWaypoint
                 || intent.allowJump() != state.lastAllowJump
-                || intent.hasCombatAim() != state.lastHasCombatAim;
+                || intent.hasCombatAim() != state.lastHasCombatAim
+                || state.automatedRangedUse != state.lastAutomatedRangedUse;
         if (!changed && intent.hasWaypoint()) {
             double dx = intent.waypointX() - state.lastWaypointX;
             double dy = intent.waypointY() - state.lastWaypointY;
@@ -986,6 +1054,7 @@ public final class PlayerCompulsionManager {
         state.lastHasCombatAim = intent.hasCombatAim();
         state.lastCombatYaw = intent.combatYaw();
         state.lastCombatPitch = intent.combatPitch();
+        state.lastAutomatedRangedUse = state.automatedRangedUse;
 
         if (!ServerPlayNetworking.canSend(target, PlayerCompulsionPayload.ID)) {
             return;
@@ -1006,7 +1075,8 @@ public final class PlayerCompulsionManager {
                 intent.allowJump(),
                 intent.hasCombatAim(),
                 intent.combatYaw(),
-                intent.combatPitch()
+                intent.combatPitch(),
+                state.automatedRangedUse
         ));
     }
 
