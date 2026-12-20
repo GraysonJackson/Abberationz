@@ -166,8 +166,7 @@ public final class MermaidServerService {
     }
 
     private static boolean isPlayerEntitled(AbberationzConfig config, UUID uuid) {
-        return config.enabled()
-                && config.roles().permissionsFor(uuid).contains(AbilityPermission.MERMAID);
+        return config.permissionsFor(uuid).contains(AbilityPermission.MERMAID);
     }
 
     private static boolean hasVisibleChange(MermaidPlayerState prev, MermaidPlayerState next) {

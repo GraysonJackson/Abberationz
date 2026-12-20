@@ -1,5 +1,6 @@
 package net.xansidev.ability.client;
 
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -7,9 +8,14 @@ import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.text.Text;
 import net.xansidev.Abberationz;
+import net.xansidev.ability.AbilityAction;
 import net.xansidev.ability.AbilityPermission;
+import net.xansidev.ability.AbilityProtocol;
+import net.xansidev.ability.AbilityResultCode;
 import net.xansidev.ability.compulsion.PlayerCompulsionPayload;
 import net.xansidev.ability.compulsion.client.ClientCompulsionState;
 import net.xansidev.ability.fire.FireBurstEffectPayload;
@@ -69,8 +75,7 @@ public final class AbilityClientNetworking {
                             payload.accepted(),
                             payload.cooldownRemainingTicks()
                     ));
-                    ShriekClientHandler.handleResult(payload);
-                    BaaashiFireClientHandler.handleResult(payload);
+                    showCastFailure(context.client(), payload);
                     Consumer<AbilityResultPayload> listener = RESULT_LISTENER.get();
                     if (listener != null) {
                         listener.accept(payload);
@@ -122,6 +127,25 @@ public final class AbilityClientNetworking {
 
     public static void clearResultListener(Consumer<AbilityResultPayload> expected) {
         RESULT_LISTENER.compareAndSet(expected, null);
+    }
+
+    private static void showCastFailure(MinecraftClient client, AbilityResultPayload payload) {
+        if (payload.protocolVersion() != AbilityProtocol.PROTOCOL_VERSION || payload.accepted() || client.player == null) {
+            return;
+        }
+        AbilityAction action = AbilityAction.fromWireId(payload.actionWireId()).orElse(null);
+        if (action != AbilityAction.GHOSTY_SHRIEK && action != AbilityAction.BAAASHI_FIREBALL
+                && action != AbilityAction.BAAASHI_IGNITION_BURST) {
+            return;
+        }
+        AbilityResultCode code = AbilityResultCode.fromWireId(payload.resultWireId())
+                .orElse(AbilityResultCode.UNKNOWN_ACTION);
+        Text message = Text.translatable(code.translationKey());
+        if (code == AbilityResultCode.ON_COOLDOWN && payload.cooldownRemainingTicks() > 0) {
+            double seconds = payload.cooldownRemainingTicks() / 20.0;
+            message = message.copy().append(Text.literal(String.format(Locale.ROOT, " (%.1fs)", seconds)));
+        }
+        client.player.sendMessage(message, true);
     }
 
     private static String formatPermissions(Set<AbilityPermission> permissions) {

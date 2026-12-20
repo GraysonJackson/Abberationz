@@ -1,23 +1,18 @@
 package net.xansidev.ability.shriek.client;
 
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.particle.ParticleTypes;
-import net.minecraft.text.Text;
 import net.xansidev.Abberationz;
 import net.xansidev.ability.AbilityAction;
 import net.xansidev.ability.AbilityPermission;
 import net.xansidev.ability.AbilityProtocol;
-import net.xansidev.ability.AbilityResultCode;
 import net.xansidev.ability.client.ClientAbilityState;
-import net.xansidev.ability.net.AbilityResultPayload;
 import net.xansidev.ability.net.PerformAbilityPayload;
 import net.xansidev.ability.shriek.ShriekBeamPayload;
 import org.lwjgl.glfw.GLFW;
@@ -115,28 +110,6 @@ public final class ShriekClientHandler {
                 );
             }
         });
-    }
-
-    public static void handleResult(AbilityResultPayload payload) {
-        if (payload == null
-                || payload.protocolVersion() != AbilityProtocol.PROTOCOL_VERSION
-                || payload.actionWireId() != AbilityAction.GHOSTY_SHRIEK.wireId()
-                || payload.accepted()) {
-            return;
-        }
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null) {
-            return;
-        }
-
-        AbilityResultCode code = AbilityResultCode.fromWireId(payload.resultWireId())
-                .orElse(AbilityResultCode.UNKNOWN_ACTION);
-        Text message = Text.translatable(code.translationKey());
-        if (code == AbilityResultCode.ON_COOLDOWN && payload.cooldownRemainingTicks() > 0) {
-            double seconds = payload.cooldownRemainingTicks() / 20.0;
-            message = message.copy().append(Text.literal(String.format(Locale.ROOT, " (%.1fs)", seconds)));
-        }
-        client.player.sendMessage(message, true);
     }
 
     private static int nextRequestId() {

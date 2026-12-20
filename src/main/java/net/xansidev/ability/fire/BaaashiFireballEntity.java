@@ -12,7 +12,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleTypes;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.hit.BlockHitResult;
@@ -21,22 +20,18 @@ import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
+import net.xansidev.ability.config.AbberationzConfig.FireballConfig;
 
 /**
  * Non-griefing, non-deflectable fireball projectile for Baaashi's fire ability.
  * Travels at constant velocity in a straight line and discards safely on hit, timeout, or reload.
  */
 public class BaaashiFireballEntity extends AbstractFireballEntity {
-    private static final int DEFAULT_MAX_LIFETIME_TICKS = 100;
-    private static final float DEFAULT_IMPACT_DAMAGE = 4.0f;
-    private static final int DEFAULT_BURN_TICKS = 80;
-
     private UUID ownerUuid;
     private int ageTicks;
-    private int maxLifetimeTicks = DEFAULT_MAX_LIFETIME_TICKS;
-    private float impactDamage = DEFAULT_IMPACT_DAMAGE;
-    private int burnTicks = DEFAULT_BURN_TICKS;
-    private boolean resolved;
+    private int maxLifetimeTicks;
+    private float impactDamage;
+    private int burnTicks;
 
     public BaaashiFireballEntity(EntityType<? extends BaaashiFireballEntity> type, World world) {
         super(type, world);
@@ -46,30 +41,19 @@ public class BaaashiFireballEntity extends AbstractFireballEntity {
     }
 
     public BaaashiFireballEntity(
-            World world,
-            LivingEntity owner,
+            ServerPlayerEntity owner,
+            Vec3d spawnPos,
             Vec3d velocity,
-            int maxLifetimeTicks,
-            float impactDamage,
-            int burnTicks
+            FireballConfig config
     ) {
-        super(BaaashiFireEntities.FIREBALL, owner, velocity, world);
-        this.ownerUuid = owner != null ? owner.getUuid() : null;
-        this.maxLifetimeTicks = Math.max(1, maxLifetimeTicks);
-        this.impactDamage = Float.isFinite(impactDamage) && impactDamage > 0.0f ? impactDamage : 0.0f;
-        this.burnTicks = Math.max(0, burnTicks);
-        this.setItem(new ItemStack(Items.FIRE_CHARGE));
-        this.setNoGravity(true);
-        this.accelerationPower = 0.0;
+        this(BaaashiFireEntities.FIREBALL, owner.getServerWorld());
+        this.setOwner(owner);
+        this.ownerUuid = owner.getUuid();
+        this.maxLifetimeTicks = config.lifetimeTicks();
+        this.impactDamage = (float) config.damage();
+        this.burnTicks = config.burnTicks();
+        this.refreshPositionAndAngles(spawnPos.x, spawnPos.y, spawnPos.z, owner.getYaw(), owner.getPitch());
         this.setVelocity(velocity);
-    }
-
-    public void markResolvedAndDiscard() {
-        this.resolved = true;
-        this.maxLifetimeTicks = 0;
-        if (!this.isRemoved()) {
-            this.discard();
-        }
     }
 
     @Override
@@ -94,10 +78,11 @@ public class BaaashiFireballEntity extends AbstractFireballEntity {
 
         ServerWorld world = (ServerWorld) this.getWorld();
         Vec3d nextPosition = this.getPos().add(this.getVelocity());
-        if (this.resolved || this.ageTicks >= this.maxLifetimeTicks
+        ServerPlayerEntity owner = resolveOwner(world);
+        if (this.ageTicks >= this.maxLifetimeTicks
                 || !world.shouldTickEntity(BlockPos.ofFloored(nextPosition))
-                || !(resolveOwner(world) instanceof ServerPlayerEntity owner) || !owner.isAlive()) {
-            markResolvedAndDiscard();
+                || owner == null || !owner.isAlive()) {
+            this.discard();
             return;
         }
 
@@ -113,32 +98,19 @@ public class BaaashiFireballEntity extends AbstractFireballEntity {
             return;
         }
 
-        Vec3d velocity = this.getVelocity();
-        this.setPosition(this.getX() + velocity.x, this.getY() + velocity.y, this.getZ() + velocity.z);
+        this.setPosition(nextPosition);
         ProjectileUtil.setRotationFromVelocity(this, 0.2f);
     }
 
     @Override
     protected boolean canHit(Entity entity) {
-        if (this.resolved || entity == null || !entity.isAlive() || entity.isSpectator()) {
-            return false;
-        }
-        if (entity instanceof ArmorStandEntity) {
-            return false;
-        }
-        if (this.ownerUuid != null && this.ownerUuid.equals(entity.getUuid())) {
-            return false;
-        }
-        return entity instanceof LivingEntity;
+        return !isRemoved() && entity instanceof LivingEntity && entity.isAlive() && !entity.isSpectator()
+                && !(entity instanceof ArmorStandEntity) && !entity.getUuid().equals(ownerUuid);
     }
 
     @Override
     protected void onBlockHit(BlockHitResult blockHitResult) {
-        if (this.resolved) {
-            return;
-        }
-        this.resolved = true;
-        if (this.getWorld() instanceof ServerWorld serverWorld) {
+        if (!this.isRemoved() && this.getWorld() instanceof ServerWorld serverWorld) {
             BaaashiFireService.spawnImpactEffects(serverWorld, blockHitResult.getPos());
             this.discard();
         }
@@ -146,83 +118,37 @@ public class BaaashiFireballEntity extends AbstractFireballEntity {
 
     @Override
     protected void onEntityHit(EntityHitResult entityHitResult) {
-        if (this.resolved) {
-            return;
-        }
-        this.resolved = true;
-        if (!(this.getWorld() instanceof ServerWorld serverWorld)) {
+        if (this.isRemoved() || !(this.getWorld() instanceof ServerWorld serverWorld)) {
             return;
         }
 
         BaaashiFireService.spawnImpactEffects(serverWorld, entityHitResult.getPos());
         this.discard();
 
-        Entity target = entityHitResult.getEntity();
-        if (!(target instanceof LivingEntity living)) {
-            return;
-        }
-        if (this.ownerUuid != null && this.ownerUuid.equals(living.getUuid())) {
-            return;
-        }
-        if (!living.isAlive() || living.isRemoved() || living.isSpectator() || living instanceof ArmorStandEntity) {
-            return;
-        }
-        if (living.isInvulnerable() || !living.canTakeDamage()) {
+        ServerPlayerEntity owner = resolveOwner(serverWorld);
+        if (!(entityHitResult.getEntity() instanceof LivingEntity living)
+                || !BaaashiFireService.canAffectTarget(serverWorld, owner, living)) {
             return;
         }
 
-        Entity resolvedOwner = resolveOwner(serverWorld);
-        if (!BaaashiFireService.canAffectTarget(serverWorld, resolvedOwner, this.ownerUuid, living)) {
+        // If damage is rejected, don't bypass that decision with fire.
+        if (this.impactDamage > 0.0f && !BaaashiFireService.damageWithoutKnockback(
+                living, serverWorld.getDamageSources().fireball(this, owner), this.impactDamage)) {
             return;
-        }
-
-        if (this.impactDamage > 0.0f && FireBurnPolicy.isValidDamage(this.impactDamage)) {
-            Vec3d previousVelocity = living.getVelocity();
-            boolean previousVelocityModified = living.velocityModified;
-            boolean damaged = living.damage(serverWorld.getDamageSources().fireball(this, resolvedOwner), this.impactDamage);
-            living.setVelocity(previousVelocity);
-            living.velocityModified = previousVelocityModified;
-            // A rejected damage event must not be bypassed by ignition.
-            if (!damaged) {
-                return;
-            }
         }
 
         BaaashiFireService.ignite(living, this.burnTicks);
     }
 
-    private Entity resolveOwner(ServerWorld world) {
-        Entity owner = this.getOwner();
-        if (owner != null && owner.getWorld() == world && !owner.isRemoved()) {
-            return owner;
-        }
-        if (this.ownerUuid == null) {
-            return null;
-        }
-        MinecraftServer server = world.getServer();
-        if (server != null) {
-            ServerPlayerEntity player = server.getPlayerManager().getPlayer(this.ownerUuid);
-            if (player != null && player.getWorld() == world && !player.isRemoved()) {
-                return player;
-            }
-        }
-        Entity worldEntity = world.getEntity(this.ownerUuid);
-        return worldEntity != null && !worldEntity.isRemoved() ? worldEntity : null;
-    }
-
-    @Override
-    public void remove(RemovalReason reason) {
-        if (!this.getWorld().isClient()) {
-            BaaashiFireService.untrackFireball(this.getUuid());
-        }
-        super.remove(reason);
+    private ServerPlayerEntity resolveOwner(ServerWorld world) {
+        ServerPlayerEntity owner = ownerUuid == null ? null : world.getServer().getPlayerManager().getPlayer(ownerUuid);
+        return owner != null && owner.getWorld() == world && !owner.isRemoved() ? owner : null;
     }
 
     @Override
     public void readCustomDataFromNbt(NbtCompound nbt) {
         super.readCustomDataFromNbt(nbt);
         // Never allow stale ability fireballs to survive a server restart or chunk reload.
-        this.resolved = true;
         this.maxLifetimeTicks = 0;
     }
 

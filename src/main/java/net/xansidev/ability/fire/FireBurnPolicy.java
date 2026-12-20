@@ -16,17 +16,6 @@ public final class FireBurnPolicy {
     }
 
     /**
-     * Returns the resulting fire ticks after applying {@code requestedBurnTicks}.
-     * Non-positive requests are ignored and an already longer burn is never shortened.
-     */
-    public static int effectiveFireTicks(int currentFireTicks, int requestedBurnTicks) {
-        if (requestedBurnTicks <= 0) {
-            return currentFireTicks;
-        }
-        return Math.max(currentFireTicks, requestedBurnTicks);
-    }
-
-    /**
      * Returns {@code true} when {@code distanceSq} lies within {@code radiusBlocks} (inclusive).
      * Rejects NaN, infinite, negative distances, and non-positive radii.
      */

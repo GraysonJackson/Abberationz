@@ -1,6 +1,5 @@
 package net.xansidev.ability.fire;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,45 +10,35 @@ class FireBurnPolicyTest {
     @Test
     void freshIgniteAppliesRequestedBurn() {
         assertTrue(FireBurnPolicy.shouldApplyBurn(0, 80));
-        assertEquals(80, FireBurnPolicy.effectiveFireTicks(0, 80));
     }
 
     @Test
     void negativeFireTicksStateStartsNewBurn() {
         assertTrue(FireBurnPolicy.shouldApplyBurn(-20, 80));
-        assertEquals(80, FireBurnPolicy.effectiveFireTicks(-20, 80));
     }
 
     @Test
     void longerExistingBurnIsPreserved() {
         assertFalse(FireBurnPolicy.shouldApplyBurn(200, 80));
-        assertEquals(200, FireBurnPolicy.effectiveFireTicks(200, 80));
     }
 
     @Test
     void equalExistingBurnIsNotReapplied() {
         assertFalse(FireBurnPolicy.shouldApplyBurn(80, 80));
-        assertEquals(80, FireBurnPolicy.effectiveFireTicks(80, 80));
     }
 
     @Test
     void shorterExistingBurnIsExtended() {
         assertTrue(FireBurnPolicy.shouldApplyBurn(40, 80));
-        assertEquals(80, FireBurnPolicy.effectiveFireTicks(40, 80));
     }
 
     @Test
     void zeroAndNegativeBurnRequestsAreIgnored() {
         assertFalse(FireBurnPolicy.shouldApplyBurn(0, 0));
-        assertEquals(0, FireBurnPolicy.effectiveFireTicks(0, 0));
         assertFalse(FireBurnPolicy.shouldApplyBurn(40, 0));
-        assertEquals(40, FireBurnPolicy.effectiveFireTicks(40, 0));
         assertFalse(FireBurnPolicy.shouldApplyBurn(-20, 0));
-        assertEquals(-20, FireBurnPolicy.effectiveFireTicks(-20, 0));
         assertFalse(FireBurnPolicy.shouldApplyBurn(0, -10));
-        assertEquals(0, FireBurnPolicy.effectiveFireTicks(0, -10));
         assertFalse(FireBurnPolicy.shouldApplyBurn(50, -10));
-        assertEquals(50, FireBurnPolicy.effectiveFireTicks(50, -10));
     }
 
     @Test
