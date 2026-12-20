@@ -30,6 +30,8 @@ import net.xansidev.ability.AbilityAction;
 import net.xansidev.ability.AbilityPermission;
 import net.xansidev.ability.AbilityProtocol;
 import net.xansidev.ability.AbilityResultCode;
+import net.xansidev.ability.compulsion.PlayerCompulsionManager;
+import net.xansidev.ability.compulsion.PlayerCompulsionPayload;
 import net.xansidev.ability.config.AbberationzConfig;
 import net.xansidev.ability.config.AbberationzConfig.RoleBindings;
 import net.xansidev.ability.config.AbberationzConfigLoader;
@@ -43,6 +45,7 @@ import net.xansidev.ability.net.SelectTargetPayload;
 import net.xansidev.ability.orders.GhostyOrderManager;
 import net.xansidev.ability.server.AbilityRequestValidator.ValidationResult;
 import net.xansidev.ability.server.AbilityValidationContext.TargetSnapshot;
+import net.xansidev.ability.shriek.ShriekService;
 
 public final class AbilityServerService {
     private static final ConfigHolder CONFIG = new ConfigHolder();
@@ -120,6 +123,11 @@ public final class AbilityServerService {
                                 .executes(ctx -> executeStatus(ctx.getSource(), ctx.getSource().getPlayer()))
                                 .then(CommandManager.argument("player", EntityArgumentType.player())
                                         .executes(ctx -> executeStatus(
+                                                ctx.getSource(),
+                                                EntityArgumentType.getPlayer(ctx, "player")))))
+                        .then(CommandManager.literal("release")
+                                .then(CommandManager.argument("player", EntityArgumentType.player())
+                                        .executes(ctx -> executeRelease(
                                                 ctx.getSource(),
                                                 EntityArgumentType.getPlayer(ctx, "player")))))));
     }
@@ -269,8 +277,20 @@ public final class AbilityServerService {
                     }
                     sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
                 }
+                case GHOSTY_SHRIEK -> {
+                    AbilityResultCode code = ShriekService.performShriek(player, config, serverTick);
+                    int cooldown = 0;
+                    if (code.accepted()) {
+                        cooldown = config.shriek().cooldownTicks();
+                        SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
+                        if (payload.requestId() > 0) {
+                            SESSION.recordRequest(casterUuid, payload.requestId());
+                        }
+                    }
+                    sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
+                }
                 default -> {
-                    // Phase 4/5 abilities remain validation-only with zero cooldown consumption.
+                    // Phase 5 abilities (BAAASHI_FIREBALL, BAAASHI_IGNITION_BURST) remain validation-only with zero cooldown consumption.
                     if (payload.requestId() > 0) {
                         SESSION.recordRequest(casterUuid, payload.requestId());
                     }
@@ -304,7 +324,7 @@ public final class AbilityServerService {
         }
 
         boolean clientCompatible = !(target instanceof ServerPlayerEntity targetPlayer)
-                || ServerPlayNetworking.canSend(targetPlayer, CapabilitySnapshotPayload.ID);
+                || ServerPlayNetworking.canSend(targetPlayer, PlayerCompulsionPayload.ID);
         boolean allowedByPolicy = isAllowedByPolicy(server, payload.actionWireId(), target);
 
         return new TargetSnapshot(
@@ -397,6 +417,9 @@ public final class AbilityServerService {
                     .append(")")
                     .append(", order(")
                     .append(GhostyOrderManager.statusSummary(target.getUuid(), source.getServer().getTicks()))
+                    .append(")")
+                    .append(", compulsion(")
+                    .append(PlayerCompulsionManager.statusSummary(target.getUuid()))
                     .append(")");
         } else {
             message.append(", mermaid(rain=").append(config.mermaid().allowRainActivation())
@@ -409,6 +432,14 @@ public final class AbilityServerService {
         String text = message.toString();
         source.sendFeedback(() -> Text.literal(text), false);
         return 1;
+    }
+
+    private static int executeRelease(ServerCommandSource source, ServerPlayerEntity target) {
+        int cleared = GhostyOrderManager.forceReleasePlayer(target);
+        String text = "Abberationz released " + target.getGameProfile().getName()
+                + " (" + cleared + " order(s) cleared)";
+        source.sendFeedback(() -> Text.literal(text), true);
+        return cleared > 0 ? cleared : 1;
     }
 
     private static String formatPermissions(Set<AbilityPermission> permissions) {

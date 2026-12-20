@@ -49,5 +49,9 @@
   "screen.abberationz.ghosty.attack": "Attack",
   "screen.abberationz.ghosty.release": "Release",
   "screen.abberationz.ghosty.target_gone": "Target is no longer available",
-  "screen.abberationz.ghosty.player_pending": "Player target orders are pending server support"
+  "screen.abberationz.ghosty.player_pending": "Player target orders are pending server support",
+  "key.abberationz.shriek": "Warden Shriek",
+  "hud.abberationz.compelled.label": "Compelled: %s by %s (%ss)",
+  "hud.abberationz.compelled.paused": " (paused)",
+  "screen.abberationz.ghosty.player_notice": "Target is a player (requires Abberationz client)"
 }

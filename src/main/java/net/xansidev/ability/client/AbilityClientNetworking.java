@@ -4,10 +4,14 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.world.ClientWorld;
 import net.xansidev.Abberationz;
 import net.xansidev.ability.AbilityPermission;
+import net.xansidev.ability.compulsion.PlayerCompulsionPayload;
+import net.xansidev.ability.compulsion.client.ClientCompulsionState;
 import net.xansidev.ability.mermaid.MermaidStatePayload;
 import net.xansidev.ability.mermaid.client.ClientMermaidState;
 import net.xansidev.ability.net.AbilityPresentationPayload;
@@ -15,9 +19,12 @@ import net.xansidev.ability.net.AbilityResultPayload;
 import net.xansidev.ability.net.CapabilitySnapshotPayload;
 import net.xansidev.ability.orders.GhostyOrderStatusPayload;
 import net.xansidev.ability.orders.client.ClientGhostyOrderState;
+import net.xansidev.ability.shriek.ShriekBeamPayload;
+import net.xansidev.ability.shriek.client.ShriekClientHandler;
 
 public final class AbilityClientNetworking {
     private static final AtomicReference<Consumer<AbilityResultPayload>> RESULT_LISTENER = new AtomicReference<>();
+    private static final AtomicReference<ClientWorld> LAST_WORLD = new AtomicReference<>();
     private static boolean initialized;
 
     private AbilityClientNetworking() {
@@ -60,6 +67,7 @@ public final class AbilityClientNetworking {
                             payload.accepted(),
                             payload.cooldownRemainingTicks()
                     ));
+                    ShriekClientHandler.handleResult(payload);
                     Consumer<AbilityResultPayload> listener = RESULT_LISTENER.get();
                     if (listener != null) {
                         listener.accept(payload);
@@ -76,11 +84,30 @@ public final class AbilityClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(GhostyOrderStatusPayload.ID, (payload, context) ->
                 context.client().execute(() -> ClientGhostyOrderState.update(payload)));
 
+        ClientPlayNetworking.registerGlobalReceiver(PlayerCompulsionPayload.ID, (payload, context) ->
+                context.client().execute(() -> ClientCompulsionState.update(payload)));
+
+        ClientPlayNetworking.registerGlobalReceiver(ShriekBeamPayload.ID, ShriekClientHandler::handleBeam);
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            ClientWorld currentWorld = client.world;
+            ClientWorld previousWorld = LAST_WORLD.getAndSet(currentWorld);
+            if (currentWorld != previousWorld) {
+                ClientCompulsionState.clear();
+                return;
+            }
+            if (client.player == null || !client.player.isAlive()) {
+                ClientCompulsionState.clear();
+            }
+        });
+
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             RESULT_LISTENER.set(null);
+            LAST_WORLD.set(null);
             ClientAbilityState.clear();
             ClientMermaidState.clear();
             ClientGhostyOrderState.clear();
+            ClientCompulsionState.clear();
         });
     }
 

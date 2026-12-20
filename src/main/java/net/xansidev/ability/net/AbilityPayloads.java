@@ -1,8 +1,10 @@
 package net.xansidev.ability.net;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.xansidev.ability.compulsion.PlayerCompulsionPayload;
 import net.xansidev.ability.mermaid.MermaidStatePayload;
 import net.xansidev.ability.orders.GhostyOrderStatusPayload;
+import net.xansidev.ability.shriek.ShriekBeamPayload;
 
 public final class AbilityPayloads {
     private static boolean registered;
@@ -19,6 +21,8 @@ public final class AbilityPayloads {
         PayloadTypeRegistry.playS2C().register(AbilityPresentationPayload.ID, AbilityPresentationPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(MermaidStatePayload.ID, MermaidStatePayload.CODEC);
         PayloadTypeRegistry.playS2C().register(GhostyOrderStatusPayload.ID, GhostyOrderStatusPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(PlayerCompulsionPayload.ID, PlayerCompulsionPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(ShriekBeamPayload.ID, ShriekBeamPayload.CODEC);
 
         PayloadTypeRegistry.playC2S().register(SelectTargetPayload.ID, SelectTargetPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(PerformAbilityPayload.ID, PerformAbilityPayload.CODEC);

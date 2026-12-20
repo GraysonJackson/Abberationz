@@ -31,6 +31,7 @@ import net.xansidev.ability.AbilityAction;
 import net.xansidev.ability.AbilityPermission;
 import net.xansidev.ability.AbilityProtocol;
 import net.xansidev.ability.AbilityResultCode;
+import net.xansidev.ability.compulsion.PlayerCompulsionManager;
 import net.xansidev.ability.config.AbberationzConfig;
 import net.xansidev.ability.orders.MobOrderSupport.SupportResult;
 import net.xansidev.ability.orders.OrderRegistry.InstallResult;
@@ -64,8 +65,9 @@ public final class GhostyOrderManager {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             for (UUID casterUuid : new ArrayList<>(ACTIVE_CASTER_TARGET_IDS.keySet())) {
                 List<OrderRecord> removed = REGISTRY.releaseAllForCaster(casterUuid);
-                cleanupOrders(server, removed);
+                cleanupOrders(server, removed, "server_stop", true);
             }
+            PlayerCompulsionManager.sendInactiveOnServerStop(server);
             clearAllState();
         });
 
@@ -73,15 +75,23 @@ public final class GhostyOrderManager {
                 syncStatus(handler.getPlayer(), server.getTicks()));
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-            ServerPlayerEntity player = handler.getPlayer();
-            releaseForCasterInternal(server, player.getUuid(), "disconnect", false, null);
+            UUID playerUuid = handler.getPlayer().getUuid();
+            MinecraftServer disconnectServer = server;
+            disconnectServer.execute(() -> {
+                releaseForCasterInternal(disconnectServer, playerUuid, "disconnect", false, null);
+                releaseForTargetInternal(disconnectServer, playerUuid, "target_disconnect", false, null);
+            });
         });
 
-        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
-                releaseForCasterInternal(newPlayer.getServer(), newPlayer.getUuid(), "respawn", true, newPlayer));
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            releaseForCasterInternal(newPlayer.getServer(), newPlayer.getUuid(), "respawn", true, newPlayer);
+            releaseForTargetInternal(newPlayer.getServer(), newPlayer.getUuid(), "target_respawn", true, newPlayer);
+        });
 
-        ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) ->
-                releaseForCasterInternal(player.getServer(), player.getUuid(), "world_change", true, player));
+        ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) -> {
+            releaseForCasterInternal(player.getServer(), player.getUuid(), "world_change", true, player);
+            releaseForTargetInternal(player.getServer(), player.getUuid(), "target_world_change", true, player);
+        });
 
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamageTaken, damageTaken, blocked) -> {
             MinecraftServer server = entity.getServer();
@@ -155,8 +165,25 @@ public final class GhostyOrderManager {
             AbberationzConfig config,
             long serverTick
     ) {
+        if (target instanceof ServerPlayerEntity targetPlayer) {
+            PlayerCompulsionManager.InstallOutcome outcome = PlayerCompulsionManager.validateAndInstallOrder(
+                    REGISTRY,
+                    caster,
+                    action,
+                    targetPlayer,
+                    config,
+                    serverTick
+            );
+            if (!outcome.code().accepted()) {
+                return outcome.code();
+            }
+            cleanupOrders(caster.getServer(), outcome.cancelledOrders(), "replaced", true);
+            ACTIVE_CASTER_TARGET_IDS.put(caster.getUuid(), targetPlayer.getId());
+            syncStatus(caster, serverTick);
+            return AbilityResultCode.ACCEPTED;
+        }
         if (target instanceof PlayerEntity) {
-            return AbilityResultCode.PHASE_UNAVAILABLE;
+            return AbilityResultCode.TARGET_UNAVAILABLE;
         }
 
         Optional<OrderKind> maybeKind = OrderKind.fromAction(action);
@@ -254,6 +281,54 @@ public final class GhostyOrderManager {
         return AbilityResultCode.ACCEPTED;
     }
 
+    /**
+     * Operator release: cancels orders cast BY or targeting {@code target}.
+     */
+    public static int forceReleasePlayer(ServerPlayerEntity target) {
+        if (target == null) {
+            return 0;
+        }
+        MinecraftServer server = target.getServer();
+        UUID uuid = target.getUuid();
+        int count = 0;
+
+        List<OrderRecord> asCaster = REGISTRY.releaseAllForCaster(uuid);
+        ACTIVE_CASTER_TARGET_IDS.remove(uuid);
+        LAST_SUPPRESSED_COUNTS.remove(uuid);
+        TRACKED_RETALIATION.remove(uuid);
+        if (!asCaster.isEmpty()) {
+            cleanupOrders(server, asCaster, "op_release", true);
+            count += asCaster.size();
+        }
+        if (server != null) {
+            syncStatus(target, server.getTicks());
+        }
+
+        List<OrderRecord> asTarget = REGISTRY.removeOrdersForTarget(uuid);
+        if (!asTarget.isEmpty()) {
+            for (OrderRecord order : asTarget) {
+                PlayerCompulsionManager.cleanupOrder(server, order, target, true, "op_release");
+                if (server != null && !REGISTRY.hasActiveOrder(order.casterUuid(), server.getTicks())) {
+                    ACTIVE_CASTER_TARGET_IDS.remove(order.casterUuid());
+                    LAST_SUPPRESSED_COUNTS.remove(order.casterUuid());
+                    TRACKED_RETALIATION.remove(order.casterUuid());
+                    ServerPlayerEntity caster = server.getPlayerManager().getPlayer(order.casterUuid());
+                    if (caster != null) {
+                        syncStatus(caster, server.getTicks());
+                    }
+                }
+            }
+            count += asTarget.size();
+        }
+
+        Abberationz.LOGGER.info(
+                "Abberationz operator release: player={}, clearedOrders={}",
+                target.getGameProfile().getName(),
+                count
+        );
+        return count;
+    }
+
     public static String statusSummary(UUID casterUuid, long tick) {
         Optional<OrderRecord> maybeOrder = REGISTRY.primaryOrderFor(casterUuid);
         if (maybeOrder.isEmpty()) {
@@ -301,7 +376,7 @@ public final class GhostyOrderManager {
 
         List<OrderRecord> expired = REGISTRY.collectExpired(tick);
         if (!expired.isEmpty()) {
-            cleanupOrders(server, expired);
+            cleanupOrders(server, expired, "expired", true);
             Set<UUID> touchedCasters = new HashSet<>();
             for (OrderRecord order : expired) {
                 touchedCasters.add(order.casterUuid());
@@ -354,6 +429,34 @@ public final class GhostyOrderManager {
                 if (!order.worldId().equals(casterWorldId)) {
                     removeSingleOrder(server, order, "world_mismatch");
                     changed = true;
+                    continue;
+                }
+
+                if (PlayerCompulsionManager.isCompelledRevision(order.targetUuid(), order.revision())) {
+                    Entity entity = casterWorld.getEntity(order.targetUuid());
+                    if (!(entity instanceof ServerPlayerEntity targetPlayer)
+                            || !targetPlayer.isAlive()
+                            || targetPlayer.isRemoved()
+                            || targetPlayer.isSpectator()
+                            || targetPlayer.networkHandler == null) {
+                        removeSingleOrder(server, order, "target_player_unavailable");
+                        changed = true;
+                        continue;
+                    }
+
+                    ACTIVE_CASTER_TARGET_IDS.put(casterUuid, targetPlayer.getId());
+                    boolean completed = PlayerCompulsionManager.tickPlayerOrder(
+                            REGISTRY,
+                            casterWorld,
+                            caster,
+                            targetPlayer,
+                            order,
+                            tick
+                    );
+                    if (completed) {
+                        removeSingleOrder(server, order, "completed");
+                        changed = true;
+                    }
                     continue;
                 }
 
@@ -560,7 +663,7 @@ public final class GhostyOrderManager {
         LAST_SUPPRESSED_COUNTS.remove(casterUuid);
         TRACKED_RETALIATION.remove(casterUuid);
         if (!removed.isEmpty()) {
-            cleanupOrders(server, removed);
+            cleanupOrders(server, removed, reason, true);
             Abberationz.LOGGER.info(
                     "Abberationz orders released ({}): caster={}, count={}",
                     reason,
@@ -573,10 +676,39 @@ public final class GhostyOrderManager {
         }
     }
 
+    private static void releaseForTargetInternal(
+            MinecraftServer server,
+            UUID targetUuid,
+            String reason,
+            boolean sendInactivePayload,
+            ServerPlayerEntity knownTarget
+    ) {
+        List<OrderRecord> removed = REGISTRY.removeOrdersForTarget(targetUuid);
+        if (removed.isEmpty()) {
+            return;
+        }
+        for (OrderRecord order : removed) {
+            boolean wasPlayer = PlayerCompulsionManager.cleanupOrder(server, order, knownTarget, sendInactivePayload, reason);
+            if (!wasPlayer) {
+                MobEntity mob = findMobAcrossWorlds(server, order.targetUuid());
+                MobOrderSupport.cleanupMob(mob, order);
+            }
+            if (server != null && !REGISTRY.hasActiveOrder(order.casterUuid(), server.getTicks())) {
+                ACTIVE_CASTER_TARGET_IDS.remove(order.casterUuid());
+                LAST_SUPPRESSED_COUNTS.remove(order.casterUuid());
+                TRACKED_RETALIATION.remove(order.casterUuid());
+                ServerPlayerEntity caster = server.getPlayerManager().getPlayer(order.casterUuid());
+                if (caster != null) {
+                    syncStatus(caster, server.getTicks());
+                }
+            }
+        }
+    }
+
     private static void removeSingleOrder(MinecraftServer server, OrderRecord order, String reason) {
         Optional<OrderRecord> removed = REGISTRY.removeOrder(order.revision());
         if (removed.isPresent()) {
-            cleanupOrders(server, List.of(removed.get()));
+            cleanupOrders(server, List.of(removed.get()), reason, true);
             Abberationz.LOGGER.info(
                     "Abberationz order ended ({}): caster={}, kind={}, target={}",
                     reason,
@@ -588,12 +720,24 @@ public final class GhostyOrderManager {
     }
 
     private static void cleanupOrders(MinecraftServer server, List<OrderRecord> orders) {
+        cleanupOrders(server, orders, "cleanup", true);
+    }
+
+    private static void cleanupOrders(
+            MinecraftServer server,
+            List<OrderRecord> orders,
+            String reason,
+            boolean sendInactivePayload
+    ) {
         if (orders == null || orders.isEmpty()) {
             return;
         }
         for (OrderRecord order : orders) {
-            MobEntity mob = findMobAcrossWorlds(server, order.targetUuid());
-            MobOrderSupport.cleanupMob(mob, order);
+            boolean wasPlayer = PlayerCompulsionManager.cleanupOrder(server, order, null, sendInactivePayload, reason);
+            if (!wasPlayer) {
+                MobEntity mob = findMobAcrossWorlds(server, order.targetUuid());
+                MobOrderSupport.cleanupMob(mob, order);
+            }
         }
     }
 
@@ -639,5 +783,6 @@ public final class GhostyOrderManager {
         LAST_SUPPRESSED_COUNTS.clear();
         TRACKED_RETALIATION.clear();
         MobOrderSupport.clearCaches();
+        PlayerCompulsionManager.clearAll();
     }
 }
