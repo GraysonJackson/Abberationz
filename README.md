@@ -1,6 +1,6 @@
 # Abberationz
 
-A Fabric mod for scripted roleplay characters with their own abilities and items. If you need the mod for a scripted character, contact `xansi.dev` on Discord.
+A Fabric mod for scripted roleplay characters with their own abilities and items.
 
 ## Setup
 
