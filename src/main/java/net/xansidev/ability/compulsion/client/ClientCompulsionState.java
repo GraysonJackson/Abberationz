@@ -52,10 +52,7 @@ public final class ClientCompulsionState {
         }
 
         State current = STATE.get();
-        if (current.active() && !payload.active() && payload.revision() < current.revision()) {
-            return;
-        }
-        if (current.active() && payload.active() && payload.revision() < current.revision()) {
+        if (current.active() && payload.revision() < current.revision()) {
             return;
         }
 

@@ -18,16 +18,10 @@ public final class BaaashiFireEntities {
                     .build("baaashi_fireball")
     );
 
-    private static boolean initialized;
-
     private BaaashiFireEntities() {
     }
 
-    public static synchronized void init() {
-        if (initialized) {
-            return;
-        }
-        initialized = true;
+    public static void init() {
         // Static initializer registers FIREBALL.
     }
 }

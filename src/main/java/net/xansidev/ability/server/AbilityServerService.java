@@ -249,79 +249,7 @@ public final class AbilityServerService {
         );
 
         ValidationResult result = AbilityRequestValidator.validate(ctx, SESSION, casterUuid);
-        if (result.accepted()) {
-            AbilityAction action = result.action();
-            switch (action) {
-                case ORDER_RELEASE -> {
-                    AbilityResultCode code = GhostyOrderManager.releaseForCaster(player);
-                    if (payload.requestId() > 0) {
-                        SESSION.recordRequest(casterUuid, payload.requestId());
-                    }
-                    sendResult(player, payload.actionWireId(), code, payload.requestId(), 0);
-                }
-                case ORDER_MOVE_AWAY, ORDER_FOLLOW_ME, ORDER_PROTECT_ME, ORDER_ATTACK -> {
-                    Entity resolvedTarget = player.getServerWorld().getEntityById(payload.targetEntityId());
-                    AbilityResultCode code = GhostyOrderManager.validateAndInstallOrder(
-                            player,
-                            action,
-                            resolvedTarget,
-                            config,
-                            serverTick
-                    );
-                    int cooldown = 0;
-                    if (code.accepted()) {
-                        cooldown = config.orders().cooldownTicks();
-                        SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
-                        if (payload.requestId() > 0) {
-                            SESSION.recordRequest(casterUuid, payload.requestId());
-                        }
-                    }
-                    sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
-                }
-                case GHOSTY_SHRIEK -> {
-                    AbilityResultCode code = ShriekService.performShriek(player, config, serverTick);
-                    int cooldown = 0;
-                    if (code.accepted()) {
-                        cooldown = config.shriek().cooldownTicks();
-                        SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
-                        if (payload.requestId() > 0) {
-                            SESSION.recordRequest(casterUuid, payload.requestId());
-                        }
-                    }
-                    sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
-                }
-                case BAAASHI_FIREBALL -> {
-                    AbilityResultCode code = BaaashiFireService.performFireball(player, config, serverTick);
-                    int cooldown = 0;
-                    if (code.accepted()) {
-                        cooldown = config.fireball().cooldownTicks();
-                        SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
-                        if (payload.requestId() > 0) {
-                            SESSION.recordRequest(casterUuid, payload.requestId());
-                        }
-                    }
-                    sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
-                }
-                case BAAASHI_IGNITION_BURST -> {
-                    AbilityResultCode code = BaaashiFireService.performIgnitionBurst(player, config, serverTick);
-                    int cooldown = 0;
-                    if (code.accepted()) {
-                        cooldown = config.ignitionBurst().cooldownTicks();
-                        SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
-                        if (payload.requestId() > 0) {
-                            SESSION.recordRequest(casterUuid, payload.requestId());
-                        }
-                    }
-                    sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
-                }
-                default -> {
-                    if (payload.requestId() > 0) {
-                        SESSION.recordRequest(casterUuid, payload.requestId());
-                    }
-                    sendResult(player, payload.actionWireId(), AbilityResultCode.PHASE_UNAVAILABLE, payload.requestId(), 0);
-                }
-            }
-        } else {
+        if (!result.accepted()) {
             sendResult(
                     player,
                     payload.actionWireId(),
@@ -329,7 +257,29 @@ public final class AbilityServerService {
                     payload.requestId(),
                     clampToInt(result.remainingCooldownTicks())
             );
+            return;
         }
+
+        AbilityAction action = result.action();
+        AbilityResultCode code = switch (action) {
+            case ORDER_RELEASE -> GhostyOrderManager.releaseForCaster(player);
+            case ORDER_MOVE_AWAY, ORDER_FOLLOW_ME, ORDER_PROTECT_ME, ORDER_ATTACK ->
+                    GhostyOrderManager.validateAndInstallOrder(
+                            player, action, player.getServerWorld().getEntityById(payload.targetEntityId()), config, serverTick);
+            case GHOSTY_SHRIEK -> ShriekService.performShriek(player, config, serverTick);
+            case BAAASHI_FIREBALL -> BaaashiFireService.performFireball(player, config);
+            case BAAASHI_IGNITION_BURST -> BaaashiFireService.performIgnitionBurst(player, config);
+        };
+
+        int cooldown = 0;
+        if (code.accepted()) {
+            cooldown = config.cooldownTicksFor(action);
+            SESSION.startCooldown(casterUuid, action, serverTick, cooldown);
+        }
+        if (code.accepted() || action == AbilityAction.ORDER_RELEASE) {
+            SESSION.recordRequest(casterUuid, payload.requestId());
+        }
+        sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
     }
 
     private static TargetSnapshot buildTargetSnapshot(

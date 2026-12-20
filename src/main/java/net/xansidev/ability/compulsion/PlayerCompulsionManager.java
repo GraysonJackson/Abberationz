@@ -90,7 +90,6 @@ public final class PlayerCompulsionManager {
         final OrderKind kind;
         long lastRemainingTicks;
 
-        boolean automatedRangedUse;
         ItemStack rangedStartStack;
         int rangedStartSlot = -1;
         long lastMeleeAttackTick = -1L;
@@ -102,14 +101,7 @@ public final class PlayerCompulsionManager {
         long lastSyncTick = -1L;
 
         boolean lastPaused;
-        boolean lastHasWaypoint;
-        double lastWaypointX;
-        double lastWaypointY;
-        double lastWaypointZ;
-        boolean lastAllowJump;
-        boolean lastHasCombatAim;
-        float lastCombatYaw;
-        float lastCombatPitch;
+        MotionIntent lastIntent = MotionIntent.NONE;
         boolean lastAutomatedRangedUse;
 
         PlayerOrderState(OrderRecord order, String casterName, Vec3d initialPos, long tick) {
@@ -124,13 +116,16 @@ public final class PlayerCompulsionManager {
         }
 
         void clearRangedState() {
-            this.automatedRangedUse = false;
             this.rangedStartStack = null;
             this.rangedStartSlot = -1;
         }
 
+        boolean hasAutomatedRangedUse() {
+            return rangedStartStack != null;
+        }
+
         boolean isRangedUseCurrent(ServerPlayerEntity player) {
-            return automatedRangedUse && player.isUsingItem()
+            return hasAutomatedRangedUse() && player.isUsingItem()
                     && player.getActiveHand() == Hand.MAIN_HAND
                     && player.getInventory().selectedSlot == rangedStartSlot
                     && player.getMainHandStack() == rangedStartStack
@@ -138,7 +133,7 @@ public final class PlayerCompulsionManager {
         }
 
         boolean ownsActiveRangedUse(ServerPlayerEntity player) {
-            return automatedRangedUse && player.isUsingItem()
+            return hasAutomatedRangedUse() && player.isUsingItem()
                     && player.getActiveHand() == Hand.MAIN_HAND
                     && player.getActiveItem().getItem() == rangedStartStack.getItem();
         }
@@ -318,41 +313,24 @@ public final class PlayerCompulsionManager {
             return false;
         }
 
-        MotionIntent intent;
-        boolean completed = false;
-        switch (order.kind()) {
+        MotionIntent intent = switch (order.kind()) {
             case MOVE_AWAY -> {
                 clearRangedUseIfActive(target, state);
-                intent = stepMoveAway(world, caster, target, order);
-                completed = intent == null;
-                if (intent == null) {
-                    intent = MotionIntent.NONE;
-                }
+                yield stepMoveAway(world, caster, target, order);
             }
             case FOLLOW_ME -> {
                 clearRangedUseIfActive(target, state);
-                intent = stepFollow(world, caster, target, order, state, FOLLOW_STOP_DISTANCE, tick);
+                yield stepFollow(world, caster, target, order, state, FOLLOW_STOP_DISTANCE, tick);
             }
-            case PROTECT_ME -> {
-                intent = stepProtect(registry, world, caster, target, order, state, tick);
-            }
-            case ATTACK -> {
-                intent = stepAttack(world, caster, target, order, state, tick);
-                completed = intent == null;
-                if (intent == null) {
-                    intent = MotionIntent.NONE;
-                }
-            }
-            default -> {
-                clearRangedUseIfActive(target, state);
-                intent = MotionIntent.NONE;
-            }
-        }
+            case PROTECT_ME -> stepProtect(registry, world, caster, target, order, state, tick);
+            case ATTACK -> stepAttack(world, caster, target, order, state, tick);
+        };
 
-        if (!completed) {
-            maybeSendUpdate(target, order, state, intent, false, tick);
+        if (intent == null) {
+            return true;
         }
-        return completed;
+        maybeSendUpdate(target, order, state, intent, false, tick);
+        return false;
     }
 
     /**
@@ -643,7 +621,7 @@ public final class PlayerCompulsionManager {
         ItemStack mainHand = target.getMainHandStack();
         Item item = mainHand.getItem();
 
-        if (state.automatedRangedUse && !state.isRangedUseCurrent(target)) {
+        if (state.hasAutomatedRangedUse() && !state.isRangedUseCurrent(target)) {
             clearRangedUseIfActive(target, state);
             Abberationz.LOGGER.info(
                     "Abberationz player compulsion ranged use cancelled: target={}, reason=slot_or_item_changed",
@@ -672,12 +650,11 @@ public final class PlayerCompulsionManager {
                 notifyNoAmmo(caster, target, mainHand, tick, state);
             } else if (!hasLos) {
                 clearRangedUseIfActive(target, state);
-            } else if (!state.automatedRangedUse) {
+            } else if (!state.hasAutomatedRangedUse()) {
                 if (!target.isUsingItem()) {
                     // Start through vanilla use so the crossbow resets its charging sounds.
                     mainHand.use(world, target, Hand.MAIN_HAND);
                     if (target.isUsingItem() && target.getActiveHand() == Hand.MAIN_HAND) {
-                        state.automatedRangedUse = true;
                         state.rangedStartStack = mainHand;
                         state.rangedStartSlot = target.getInventory().selectedSlot;
                         Abberationz.LOGGER.info(
@@ -890,7 +867,7 @@ public final class PlayerCompulsionManager {
     }
 
     private static void clearRangedUseIfActive(ServerPlayerEntity target, PlayerOrderState state) {
-        if (state == null || !state.automatedRangedUse) {
+        if (state == null || !state.hasAutomatedRangedUse()) {
             return;
         }
         if (target != null && state.ownsActiveRangedUse(target)) {
@@ -1011,22 +988,23 @@ public final class PlayerCompulsionManager {
             long tick
     ) {
         boolean intervalDue = state.lastSyncTick < 0L || tick - state.lastSyncTick >= SYNC_INTERVAL_TICKS;
+        MotionIntent previous = state.lastIntent;
         boolean changed = paused != state.lastPaused
-                || intent.hasWaypoint() != state.lastHasWaypoint
-                || intent.allowJump() != state.lastAllowJump
-                || intent.hasCombatAim() != state.lastHasCombatAim
-                || state.automatedRangedUse != state.lastAutomatedRangedUse;
+                || intent.hasWaypoint() != previous.hasWaypoint()
+                || intent.allowJump() != previous.allowJump()
+                || intent.hasCombatAim() != previous.hasCombatAim()
+                || state.hasAutomatedRangedUse() != state.lastAutomatedRangedUse;
         if (!changed && intent.hasWaypoint()) {
-            double dx = intent.waypointX() - state.lastWaypointX;
-            double dy = intent.waypointY() - state.lastWaypointY;
-            double dz = intent.waypointZ() - state.lastWaypointZ;
+            double dx = intent.waypointX() - previous.waypointX();
+            double dy = intent.waypointY() - previous.waypointY();
+            double dz = intent.waypointZ() - previous.waypointZ();
             if (dx * dx + dy * dy + dz * dz > WAYPOINT_CHANGE_SQ) {
                 changed = true;
             }
         }
         if (!changed && intent.hasCombatAim()) {
-            if (Math.abs(intent.combatYaw() - state.lastCombatYaw) > AIM_CHANGE_DEGREES
-                    || Math.abs(intent.combatPitch() - state.lastCombatPitch) > AIM_CHANGE_DEGREES) {
+            if (Math.abs(intent.combatYaw() - previous.combatYaw()) > AIM_CHANGE_DEGREES
+                    || Math.abs(intent.combatPitch() - previous.combatPitch()) > AIM_CHANGE_DEGREES) {
                 changed = true;
             }
         }
@@ -1046,15 +1024,8 @@ public final class PlayerCompulsionManager {
     ) {
         state.lastSyncTick = tick;
         state.lastPaused = paused;
-        state.lastHasWaypoint = intent.hasWaypoint();
-        state.lastWaypointX = intent.waypointX();
-        state.lastWaypointY = intent.waypointY();
-        state.lastWaypointZ = intent.waypointZ();
-        state.lastAllowJump = intent.allowJump();
-        state.lastHasCombatAim = intent.hasCombatAim();
-        state.lastCombatYaw = intent.combatYaw();
-        state.lastCombatPitch = intent.combatPitch();
-        state.lastAutomatedRangedUse = state.automatedRangedUse;
+        state.lastIntent = intent;
+        state.lastAutomatedRangedUse = state.hasAutomatedRangedUse();
 
         if (!ServerPlayNetworking.canSend(target, PlayerCompulsionPayload.ID)) {
             return;
@@ -1076,7 +1047,7 @@ public final class PlayerCompulsionManager {
                 intent.hasCombatAim(),
                 intent.combatYaw(),
                 intent.combatPitch(),
-                state.automatedRangedUse
+                state.hasAutomatedRangedUse()
         ));
     }
 

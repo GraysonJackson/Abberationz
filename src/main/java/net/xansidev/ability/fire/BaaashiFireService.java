@@ -1,24 +1,19 @@
 package net.xansidev.ability.fire;
 
-import java.lang.ref.WeakReference;
-import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.UUID;
+import java.util.Set;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.scoreboard.AbstractTeam;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
@@ -42,7 +37,8 @@ public final class BaaashiFireService {
     private static final double FIREBALL_SPAWN_OFFSET = 0.25;
     private static final double FIREBALL_SPEED_BLOCKS_PER_TICK = 1.4; // 28 blocks/s
 
-    private static final Map<UUID, WeakReference<BaaashiFireballEntity>> ACTIVE_FIREBALLS = new HashMap<>();
+    // Accessed on the server thread. Also track fireballs in chunks that stop ticking.
+    private static final Set<BaaashiFireballEntity> ACTIVE_FIREBALLS = new HashSet<>();
     private static boolean initialized;
 
     private BaaashiFireService() {
@@ -57,65 +53,28 @@ public final class BaaashiFireService {
         ServerTickEvents.END_SERVER_TICK.register(server -> discardInactive());
     }
 
-    public static void trackFireball(BaaashiFireballEntity fireball) {
-        if (fireball == null) {
-            return;
-        }
-        synchronized (ACTIVE_FIREBALLS) {
-            ACTIVE_FIREBALLS.put(fireball.getUuid(), new WeakReference<>(fireball));
-        }
-    }
-
-    public static void untrackFireball(UUID fireballUuid) {
-        if (fireballUuid == null) {
-            return;
-        }
-        synchronized (ACTIVE_FIREBALLS) {
-            ACTIVE_FIREBALLS.remove(fireballUuid);
-        }
-    }
-
     private static void discardAllActive() {
-        List<BaaashiFireballEntity> snapshot;
-        synchronized (ACTIVE_FIREBALLS) {
-            snapshot = new ArrayList<>(ACTIVE_FIREBALLS.size());
-            for (WeakReference<BaaashiFireballEntity> ref : ACTIVE_FIREBALLS.values()) {
-                BaaashiFireballEntity entity = ref.get();
-                if (entity != null) {
-                    snapshot.add(entity);
-                }
+        for (BaaashiFireballEntity fireball : ACTIVE_FIREBALLS) {
+            if (!fireball.isRemoved()) {
+                fireball.discard();
             }
-            ACTIVE_FIREBALLS.clear();
         }
-        for (BaaashiFireballEntity fireball : snapshot) {
-            fireball.markResolvedAndDiscard();
-        }
+        ACTIVE_FIREBALLS.clear();
     }
 
     private static void discardInactive() {
-        List<BaaashiFireballEntity> inactive = new ArrayList<>();
-        synchronized (ACTIVE_FIREBALLS) {
-            ACTIVE_FIREBALLS.values().removeIf(ref -> {
-                BaaashiFireballEntity fireball = ref.get();
-                return fireball == null || fireball.isRemoved();
-            });
-            for (WeakReference<BaaashiFireballEntity> ref : ACTIVE_FIREBALLS.values()) {
-                BaaashiFireballEntity fireball = ref.get();
-                if (fireball != null && fireball.getWorld() instanceof ServerWorld world
-                        && !world.shouldTickEntity(fireball.getBlockPos())) {
-                    inactive.add(fireball);
-                }
+        ACTIVE_FIREBALLS.removeIf(fireball -> {
+            if (!fireball.isRemoved() && fireball.getWorld() instanceof ServerWorld world
+                    && !world.shouldTickEntity(fireball.getBlockPos())) {
+                fireball.discard();
             }
-        }
-        for (BaaashiFireballEntity fireball : inactive) {
-            fireball.markResolvedAndDiscard();
-        }
+            return fireball.isRemoved();
+        });
     }
 
     public static AbilityResultCode performFireball(
             ServerPlayerEntity caster,
-            AbberationzConfig config,
-            long tick
+            AbberationzConfig config
     ) {
         if (caster == null || config == null || !caster.isAlive() || caster.isSpectator()) {
             return AbilityResultCode.CASTER_UNAVAILABLE;
@@ -161,20 +120,11 @@ public final class BaaashiFireService {
         }
 
         Vec3d velocity = dir.multiply(FIREBALL_SPEED_BLOCKS_PER_TICK);
-        BaaashiFireballEntity fireball = new BaaashiFireballEntity(
-                world,
-                caster,
-                velocity,
-                lifetimeTicks,
-                (float) damage,
-                burnTicks
-        );
-        fireball.refreshPositionAndAngles(spawnPos.x, spawnPos.y, spawnPos.z, caster.getYaw(), caster.getPitch());
-        fireball.setVelocity(velocity);
+        BaaashiFireballEntity fireball = new BaaashiFireballEntity(caster, spawnPos, velocity, fireballConfig);
         if (!world.spawnEntity(fireball)) {
             return AbilityResultCode.CASTER_UNAVAILABLE;
         }
-        trackFireball(fireball);
+        ACTIVE_FIREBALLS.add(fireball);
 
         world.playSound(
                 null,
@@ -199,8 +149,7 @@ public final class BaaashiFireService {
 
     public static AbilityResultCode performIgnitionBurst(
             ServerPlayerEntity caster,
-            AbberationzConfig config,
-            long tick
+            AbberationzConfig config
     ) {
         if (caster == null || config == null || !caster.isAlive() || caster.isSpectator()) {
             return AbilityResultCode.CASTER_UNAVAILABLE;
@@ -231,15 +180,7 @@ public final class BaaashiFireService {
             if (!FireBurnPolicy.isWithinBurstRadius(caster.squaredDistanceTo(target), radius)) {
                 continue;
             }
-            if (!target.isAlive() || target.isRemoved() || target.isSpectator() || target instanceof ArmorStandEntity) {
-                skipped++;
-                continue;
-            }
-            if (target.isInvulnerable() || !target.canTakeDamage()) {
-                skipped++;
-                continue;
-            }
-            if (!canAffectTarget(world, caster, caster.getUuid(), target)) {
+            if (!canAffectTarget(world, caster, target)) {
                 skipped++;
                 continue;
             }
@@ -258,12 +199,8 @@ public final class BaaashiFireService {
 
             boolean damaged = false;
             if (floatDamage > 0.0f) {
-                Vec3d previousVelocity = target.getVelocity();
-                boolean previousVelocityModified = target.velocityModified;
                 DamageSource source = new DamageSource(world.getDamageSources().onFire().getTypeRegistryEntry(), caster);
-                damaged = target.damage(source, floatDamage);
-                target.setVelocity(previousVelocity);
-                target.velocityModified = previousVelocityModified;
+                damaged = damageWithoutKnockback(target, source, floatDamage);
                 if (!damaged) {
                     skipped++;
                     continue;
@@ -344,40 +281,29 @@ public final class BaaashiFireService {
 
     static boolean canAffectTarget(
             ServerWorld world,
-            Entity resolvedOwner,
-            UUID ownerUuid,
+            ServerPlayerEntity owner,
             LivingEntity target
     ) {
-        if (target == null || !(resolvedOwner instanceof ServerPlayerEntity ownerPlayer)
-                || !ownerPlayer.isAlive() || ownerPlayer.isSpectator() || ownerPlayer.getWorld() != world) {
+        if (owner == null || !owner.isAlive() || owner.isSpectator() || owner.getWorld() != world
+                || target.getUuid().equals(owner.getUuid()) || !target.isAlive() || target.isRemoved() || target.isSpectator()
+                || target instanceof ArmorStandEntity || target.isInvulnerable() || !target.canTakeDamage()) {
             return false;
         }
-        if (ownerUuid != null && ownerUuid.equals(target.getUuid())) {
+        if (target instanceof PlayerEntity player
+                && (!world.getServer().isPvpEnabled() || !owner.shouldDamagePlayer(player))) {
             return false;
         }
-        if (target instanceof PlayerEntity victimPlayer) {
-            MinecraftServer server = world.getServer();
-            if (server == null || !server.isPvpEnabled()) {
-                return false;
-            }
-            if (!ownerPlayer.shouldDamagePlayer(victimPlayer)) {
-                return false;
-            }
-            if (ownerPlayer.isTeammate(victimPlayer)) {
-                AbstractTeam team = ownerPlayer.getScoreboardTeam();
-                if (team == null || !team.isFriendlyFireAllowed()) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        if (resolvedOwner != null && resolvedOwner.isTeammate(target)) {
-            AbstractTeam team = resolvedOwner.getScoreboardTeam();
-            if (team == null || !team.isFriendlyFireAllowed()) {
-                return false;
-            }
-        }
-        return true;
+        AbstractTeam team = owner.getScoreboardTeam();
+        return !owner.isTeammate(target) || (team != null && team.isFriendlyFireAllowed());
+    }
+
+    static boolean damageWithoutKnockback(LivingEntity target, DamageSource source, float damage) {
+        Vec3d previousVelocity = target.getVelocity();
+        boolean previousVelocityModified = target.velocityModified;
+        boolean damaged = target.damage(source, damage);
+        target.setVelocity(previousVelocity);
+        target.velocityModified = previousVelocityModified;
+        return damaged;
     }
 
     static boolean ignite(LivingEntity target, int burnTicks) {
