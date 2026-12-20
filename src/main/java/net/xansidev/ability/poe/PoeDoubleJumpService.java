@@ -83,7 +83,7 @@ public final class PoeDoubleJumpService {
         }
 
         MinecraftServer server = sp.getServer();
-        if (server == null || server.getTicks() > state.expiresAtTick()) {
+        if (server == null || server.getTicks() > state.expiresAtTick() || !isEligibleAirborneState(sp)) {
             return fallDistance;
         }
 
@@ -122,7 +122,7 @@ public final class PoeDoubleJumpService {
             return;
         }
         if (!canTrackBoost(player)) {
-            Abberationz.LOGGER.info(
+            Abberationz.LOGGER.debug(
                     "Abberationz Poe double-jump rejected (ineligible_state): player={}, onGround={}, y={}, alive={}",
                     player.getGameProfile().getName(), player.isOnGround(), player.getY(), player.isAlive());
             return;
@@ -132,7 +132,7 @@ public final class PoeDoubleJumpService {
         UUID uuid = player.getUuid();
         DoubleJumpState existing = ACTIVE_BOOSTS.get(uuid);
         if (existing != null && serverTick <= existing.expiresAtTick()) {
-            Abberationz.LOGGER.info(
+            Abberationz.LOGGER.debug(
                     "Abberationz Poe double-jump rejected (already_active): player={}, boostY={}, peakY={}",
                     player.getGameProfile().getName(), existing.boostY(), existing.peakY());
             return;
@@ -193,9 +193,7 @@ public final class PoeDoubleJumpService {
     }
 
     private static boolean canTrackBoost(ServerPlayerEntity player) {
-        // Do not reject on player.isOnGround(): client/server ground state can lag 1 tick on boost arrival,
-        // and computeBoostCredit strictly grants 0.0f credit unless server observes peakY > boostY.
-        return isEligibleAirborneState(player);
+        return !player.isOnGround() && isEligibleAirborneState(player);
     }
 
     private static boolean isEligibleAirborneState(ServerPlayerEntity player) {
