@@ -7,13 +7,16 @@
 		"ZombieNeutralMixin",
 		"TemptGoalMixin",
 		"GhostyAggroMixin",
-		"AbstractPiglinTargetMixin"
+		"AbstractPiglinTargetMixin",
+		"CrossbowItemInvoker",
+		"ServerPlayNetworkHandlerMixin"
 	],
 	"client": [
 		"client.K0soHeartMixin",
 		"client.DoubleJumpMixin",
 		"client.FairyWingsLayerMixin",
-		"client.CompulsionInputMixin"
+		"client.CompulsionInputMixin",
+		"client.MinecraftClientRangedMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

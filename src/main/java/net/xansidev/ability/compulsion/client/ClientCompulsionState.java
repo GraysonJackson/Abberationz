@@ -21,9 +21,10 @@ public final class ClientCompulsionState {
             double waypointX,
             double waypointY,
             double waypointZ,
-            boolean allowJump
+            boolean allowJump,
+            boolean automatedRangedUse
     ) {
-        public static final State NONE = new State(0L, false, 0, "", 0, false, 0.0, 0.0, 0.0, false);
+        public static final State NONE = new State(0L, false, 0, "", 0, false, 0.0, 0.0, 0.0, false, false);
 
         public State {
             sourceName = sourceName == null ? "" : sourceName;
@@ -81,7 +82,8 @@ public final class ClientCompulsionState {
                 payload.waypointX(),
                 payload.waypointY(),
                 payload.waypointZ(),
-                payload.allowJump()
+                payload.allowJump(),
+                payload.automatedRangedUse()
         );
         STATE.set(next);
 
@@ -111,6 +113,11 @@ public final class ClientCompulsionState {
 
     public static boolean isActive() {
         return STATE.get().active();
+    }
+
+    public static boolean isAutomatedRangedUse() {
+        State state = STATE.get();
+        return state.active() && state.automatedRangedUse();
     }
 
     public static State get() {
