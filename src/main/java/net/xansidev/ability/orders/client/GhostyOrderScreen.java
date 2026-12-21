@@ -17,6 +17,7 @@ import net.xansidev.ability.AbilityResultCode;
 import net.xansidev.ability.client.AbilityClientNetworking;
 import net.xansidev.ability.net.AbilityResultPayload;
 import net.xansidev.ability.net.PerformAbilityPayload;
+import net.xansidev.ability.net.SelectTargetPayload;
 import org.lwjgl.glfw.GLFW;
 
 public class GhostyOrderScreen extends Screen {
@@ -79,6 +80,7 @@ public class GhostyOrderScreen extends Screen {
     private final Consumer<AbilityResultPayload> resultListener = this::handleResult;
 
     private boolean releaseOnly;
+    private boolean selectionSent;
     private int pendingRequestId;
     private Text statusMessage;
     private int statusColor = COLOR_HINT;
@@ -146,11 +148,19 @@ public class GhostyOrderScreen extends Screen {
     protected void init() {
         super.init();
         AbilityClientNetworking.setResultListener(resultListener);
+        if (!selectionSent) {
+            selectionSent = true;
+            ClientPlayNetworking.send(new SelectTargetPayload(AbilityProtocol.PROTOCOL_VERSION, targetEntityId, targetUuid));
+        }
     }
 
     @Override
     public void removed() {
         AbilityClientNetworking.clearResultListener(resultListener);
+        if (ClientPlayNetworking.canSend(SelectTargetPayload.ID)) {
+            ClientPlayNetworking.send(new SelectTargetPayload(
+                    AbilityProtocol.PROTOCOL_VERSION, AbilityProtocol.NO_ENTITY_ID, AbilityProtocol.ZERO_UUID));
+        }
         super.removed();
     }
 
@@ -296,6 +306,9 @@ public class GhostyOrderScreen extends Screen {
 
         AbilityResultCode code = AbilityResultCode.fromWireId(payload.resultWireId())
                 .orElse(AbilityResultCode.UNKNOWN_ACTION);
+        if (code == AbilityResultCode.RESELECT_TARGET) {
+            releaseOnly = true;
+        }
         Text message = Text.translatable(code.translationKey());
         if (code == AbilityResultCode.ON_COOLDOWN && payload.cooldownRemainingTicks() > 0) {
             double seconds = payload.cooldownRemainingTicks() / 20.0;

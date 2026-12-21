@@ -14,6 +14,7 @@ import net.minecraft.util.math.Vec3d;
 import net.xansidev.AnimalCharmerHelper;
 import net.xansidev.ability.AbilityProtocol;
 import net.xansidev.ability.poe.PoeDoubleJumpPayload;
+import net.xansidev.ability.poe.PoeDoubleJumpService;
 
 // I bound animal charmer helper to poe so ill just use that for double jump aswell.
 
@@ -22,7 +23,6 @@ public abstract class DoubleJumpMixin {
     @Shadow public Input input;
 
     @Unique private static final int MAX_AIR_JUMPS = 1; // set higher than 1 for triple jump and beyond lol
-    @Unique private static final double AIR_JUMP_VELOCITY = 0.65; // vanilla jump is 0.42 according to DuckDuckGo.
     @Unique private static final double HORIZONTAL_BOOST = 1.08;  // set 1.0 to disable
 
     @Unique private boolean abberationz$wasJumping;
@@ -55,7 +55,7 @@ public abstract class DoubleJumpMixin {
 
         if (freshPress && abberationz$releasedInAir && abberationz$airJumpsUsed < MAX_AIR_JUMPS) {
             Vec3d v = self.getVelocity();
-            double newY = Math.max(v.y, AIR_JUMP_VELOCITY);
+            double newY = Math.max(v.y, PoeDoubleJumpService.AIR_JUMP_VELOCITY);
             self.setVelocity(v.x * HORIZONTAL_BOOST, newY, v.z * HORIZONTAL_BOOST);
             abberationz$airJumpsUsed++;
             if (ClientPlayNetworking.canSend(PoeDoubleJumpPayload.ID)) {

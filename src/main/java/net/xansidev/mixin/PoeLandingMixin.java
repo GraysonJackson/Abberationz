@@ -15,6 +15,8 @@ public abstract class PoeLandingMixin {
         ServerPlayerEntity player = (ServerPlayerEntity) (Object) this;
         if (onGround && player.isOnGround()) {
             PoeDoubleJumpService.clearAfterLanding(player);
+        } else if (!onGround) {
+            PoeDoubleJumpService.observeAirMovement(player, y);
         }
     }
 }

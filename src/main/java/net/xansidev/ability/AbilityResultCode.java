@@ -22,7 +22,8 @@ public enum AbilityResultCode {
     TARGET_UNAVAILABLE(13, false, "target_unavailable"),
     TARGET_FORBIDDEN(14, false, "target_forbidden"),
     NO_LINE_OF_SIGHT(15, false, "no_line_of_sight"),
-    UNSUPPORTED_CLIENT(16, false, "unsupported_client");
+    UNSUPPORTED_CLIENT(16, false, "unsupported_client"),
+    RESELECT_TARGET(17, false, "reselect_target");
 
     private static final Map<Integer, AbilityResultCode> BY_WIRE_ID;
 

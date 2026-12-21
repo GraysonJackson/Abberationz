@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.xansidev.Abberationz;
@@ -18,9 +19,13 @@ import net.xansidev.AnimalCharmerHelper;
 import net.xansidev.ability.AbilityProtocol;
 
 public final class PoeDoubleJumpService {
+    public static final double AIR_JUMP_VELOCITY = 0.65;
     public static final float MAX_BOOST_CREDIT_BLOCKS = 3.0f;
     public static final long MAX_TRACKING_TICKS = 200L;
+    private static final long CONFIRMATION_TICKS = 5L;
+    private static final double STEP_TOLERANCE = 0.02;
 
+    private static final Map<UUID, AirMovement> AIR_MOVEMENTS = new HashMap<>();
     private static final Map<UUID, DoubleJumpState> ACTIVE_BOOSTS = new HashMap<>();
     private static boolean initialized;
 
@@ -54,16 +59,19 @@ public final class PoeDoubleJumpService {
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             UUID uuid = handler.getPlayer().getUuid();
-            server.execute(() -> ACTIVE_BOOSTS.remove(uuid));
+            server.execute(() -> clear(uuid));
         });
 
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
-                ACTIVE_BOOSTS.remove(newPlayer.getUuid()));
+                clear(newPlayer.getUuid()));
 
         ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) ->
-                ACTIVE_BOOSTS.remove(player.getUuid()));
+                clear(player.getUuid()));
 
-        ServerLifecycleEvents.SERVER_STOPPING.register(server -> ACTIVE_BOOSTS.clear());
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            AIR_MOVEMENTS.clear();
+            ACTIVE_BOOSTS.clear();
+        });
     }
 
     public static float consumeAndAdjustFallDistance(PlayerEntity player, float fallDistance) {
@@ -105,7 +113,58 @@ public final class PoeDoubleJumpService {
     }
 
     public static void clearAfterLanding(ServerPlayerEntity player) {
-        ACTIVE_BOOSTS.remove(player.getUuid());
+        clear(player.getUuid());
+    }
+
+    private static void clear(UUID uuid) {
+        AIR_MOVEMENTS.remove(uuid);
+        ACTIVE_BOOSTS.remove(uuid);
+    }
+
+    static boolean matchesBoostImpulse(double previousStep, double nextStep) {
+        return Double.isFinite(previousStep)
+                && Math.abs(nextStep - AIR_JUMP_VELOCITY) <= STEP_TOLERANCE
+                && nextStep - previousStep > 0.1;
+    }
+
+    static boolean matchesBoostContinuation(double previousStep, double nextStep, double gravity) {
+        // Vanilla airborne gravity and vertical drag (0.98).
+        return Math.abs(nextStep - (previousStep - gravity) * 0.98) <= STEP_TOLERANCE;
+    }
+
+    /** Observe movement only after vanilla has processed the player's movement packet. */
+    public static void observeAirMovement(ServerPlayerEntity player, double verticalStep) {
+        if (!AnimalCharmerHelper.isAnimalCharmer(player) || !isEligibleAirborneState(player)) {
+            clear(player.getUuid());
+            return;
+        }
+        // Look-only packets do not provide a new vertical movement sample.
+        if (!Double.isFinite(verticalStep) || verticalStep == 0.0 || player.getServer() == null) {
+            return;
+        }
+        long tick = player.getServer().getTicks();
+        AirMovement movement = AIR_MOVEMENTS.computeIfAbsent(player.getUuid(), ignored -> new AirMovement());
+        if (movement.pending != null) {
+            PendingBoost pending = movement.pending;
+            if (tick > pending.deadline()) {
+                movement.pending = null;
+            } else if (!pending.sawImpulse() && matchesBoostImpulse(movement.lastStep, verticalStep)) {
+                movement.pending = new PendingBoost(player.getY() - verticalStep, pending.deadline(), true);
+            } else if (pending.sawImpulse() && matchesBoostContinuation(
+                    movement.lastStep, verticalStep, player.getAttributeValue(EntityAttributes.GENERIC_GRAVITY))) {
+                movement.pending = null;
+                movement.boostUsed = true;
+                ACTIVE_BOOSTS.put(player.getUuid(), new DoubleJumpState(
+                        pending.boostY(), player.getY(), tick, tick + MAX_TRACKING_TICKS, 0));
+                Abberationz.LOGGER.info(
+                        "Abberationz Poe double-jump confirmed: player={}, boostY={}, y={}, tick={}",
+                        player.getGameProfile().getName(), pending.boostY(), player.getY(), tick);
+            } else {
+                movement.pending = null;
+            }
+        }
+        movement.lastStep = verticalStep;
+        movement.lastMoveTick = tick;
     }
 
     private static void handleBoostRequest(
@@ -131,31 +190,32 @@ public final class PoeDoubleJumpService {
 
         long serverTick = server.getTicks();
         UUID uuid = player.getUuid();
-        DoubleJumpState existing = ACTIVE_BOOSTS.get(uuid);
-        if (existing != null && serverTick <= existing.expiresAtTick()) {
-            Abberationz.LOGGER.debug(
-                    "Abberationz Poe double-jump rejected (already_active): player={}, boostY={}, peakY={}",
-                    player.getGameProfile().getName(), existing.boostY(), existing.peakY());
+        AirMovement movement = AIR_MOVEMENTS.get(uuid);
+        if (movement == null || movement.boostUsed
+                || serverTick - movement.lastMoveTick > CONFIRMATION_TICKS
+                || (movement.pending != null && serverTick <= movement.pending.deadline())) {
             return;
         }
 
-        double y = player.getY();
-        if (!Double.isFinite(y)) {
-            return;
-        }
-
-        ACTIVE_BOOSTS.put(uuid, new DoubleJumpState(y, y, serverTick, serverTick + MAX_TRACKING_TICKS, 0));
-        Abberationz.LOGGER.info(
-                "Abberationz Poe double-jump accepted: player={}, boostY={}, onGround={}, tick={}",
-                player.getGameProfile().getName(), y, player.isOnGround(), serverTick);
+        // A request alone carries no fall protection. Confirm a new impulse and its
+        // following movement sample from vanilla's accepted movement packets first.
+        movement.pending = new PendingBoost(player.getY(), serverTick + CONFIRMATION_TICKS, false);
     }
 
     private static void tickServer(MinecraftServer server) {
-        if (ACTIVE_BOOSTS.isEmpty()) {
-            return;
-        }
-
         long serverTick = server.getTicks();
+        AIR_MOVEMENTS.entrySet().removeIf(entry -> {
+            ServerPlayerEntity player = server.getPlayerManager().getPlayer(entry.getKey());
+            AirMovement movement = entry.getValue();
+            if (player == null || !isEligibleAirborneState(player)
+                    || !AnimalCharmerHelper.isAnimalCharmer(player)) {
+                return true;
+            }
+            if (movement.pending != null && serverTick > movement.pending.deadline()) {
+                movement.pending = null;
+            }
+            return false;
+        });
         Iterator<Map.Entry<UUID, DoubleJumpState>> iterator = ACTIVE_BOOSTS.entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<UUID, DoubleJumpState> entry = iterator.next();
@@ -181,6 +241,7 @@ public final class PoeDoubleJumpService {
                             "Abberationz Poe double-jump cleared (landed_no_damage): player={}, boostY={}, peakY={}, y={}",
                             player.getGameProfile().getName(), state.boostY(), newPeakY, y);
                     iterator.remove();
+                    AIR_MOVEMENTS.remove(player.getUuid());
                     continue;
                 }
                 entry.setValue(new DoubleJumpState(state.boostY(), newPeakY, state.startTick(), state.expiresAtTick(), groundedTicks));
@@ -209,5 +270,15 @@ public final class PoeDoubleJumpService {
     }
 
     private record DoubleJumpState(double boostY, double peakY, long startTick, long expiresAtTick, int groundedTicks) {
+    }
+
+    private record PendingBoost(double boostY, long deadline, boolean sawImpulse) {
+    }
+
+    private static final class AirMovement {
+        double lastStep;
+        long lastMoveTick;
+        PendingBoost pending;
+        boolean boostUsed;
     }
 }

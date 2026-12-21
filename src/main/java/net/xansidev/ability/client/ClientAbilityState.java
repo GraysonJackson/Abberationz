@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import net.xansidev.ability.AbilityPermission;
+import net.xansidev.ability.AbilityProtocol;
 
 public final class ClientAbilityState {
     private static final AtomicReference<Snapshot> SNAPSHOT = new AtomicReference<>();
@@ -22,6 +23,7 @@ public final class ClientAbilityState {
             int shriekCooldownTicks,
             int fireballCooldownTicks,
             int burstCooldownTicks,
+            double ordersRangeBlocks,
             Set<AbilityPermission> permissions
     ) {
         public Snapshot {
@@ -37,7 +39,8 @@ public final class ClientAbilityState {
                 int ordersCooldownTicks,
                 int shriekCooldownTicks,
                 int fireballCooldownTicks,
-                int burstCooldownTicks
+                int burstCooldownTicks,
+                double ordersRangeBlocks
         ) {
             return new Snapshot(
                     protocolVersion,
@@ -47,6 +50,7 @@ public final class ClientAbilityState {
                     shriekCooldownTicks,
                     fireballCooldownTicks,
                     burstCooldownTicks,
+                    ordersRangeBlocks,
                     AbilityPermission.fromMask(permissionMask)
             );
         }
@@ -83,7 +87,8 @@ public final class ClientAbilityState {
             return false;
         }
         Snapshot current = SNAPSHOT.get();
-        return current != null && current.configValid() && current.permissions().contains(permission);
+        return current != null && current.protocolVersion() == AbilityProtocol.PROTOCOL_VERSION
+                && current.configValid() && current.permissions().contains(permission);
     }
 
     public static void clear() {

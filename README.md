@@ -36,6 +36,7 @@ The server creates `config/abberationz.json` on its first start. Add the Minecra
 ```json
 {
   "configVersion": 1,
+  "enabled": true,
   "roles": {
     "tado": [],
     "ghosty": [],
@@ -44,7 +45,11 @@ The server creates `config/abberationz.json` on its first start. Add the Minecra
 }
 ```
 
-The generated configuration also contains cooldowns, ranges, damage, mermaid styles and order durations. Poe, Haunts and K0so retain their original username-based abilities. The server commands `/abberationz status` and `/abberationz release <player>` require operator permissions.
+The generated configuration also contains cooldowns, ranges, damage, mermaid styles and order durations. Set `enabled` to false to disable the new role abilities. Unknown mermaid tail names use the default tail. Other malformed configuration fields disable the new abilities on startup. Poe, Haunts and K0so retain their original username-based abilities.
+
+Ghosty's menu holds a selection for up to ten seconds. Aim and reopen G if the target moves out of reach or the selection expires. An Attack order ends if it makes no progress for `orders.attackNoProgressGraceTicks` (100 ticks by default).
+
+The server commands `/abberationz status` and `/abberationz release <player>` require operator permissions.
 
 ## Building
 

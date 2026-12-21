@@ -13,10 +13,11 @@ public record CapabilitySnapshotPayload(
         int ordersCooldownTicks,
         int shriekCooldownTicks,
         int fireballCooldownTicks,
-        int burstCooldownTicks
+        int burstCooldownTicks,
+        double ordersRangeBlocks
 ) implements CustomPayload {
     public static final CustomPayload.Id<CapabilitySnapshotPayload> ID =
-            new CustomPayload.Id<>(Abberationz.id("ability_capabilities"));
+            new CustomPayload.Id<>(Abberationz.id("ability_capabilities_v2"));
 
     public static final PacketCodec<RegistryByteBuf, CapabilitySnapshotPayload> CODEC =
             CustomPayload.codecOf(CapabilitySnapshotPayload::write, CapabilitySnapshotPayload::read);
@@ -29,6 +30,7 @@ public record CapabilitySnapshotPayload(
         PacketCodecs.VAR_INT.encode(buf, shriekCooldownTicks);
         PacketCodecs.VAR_INT.encode(buf, fireballCooldownTicks);
         PacketCodecs.VAR_INT.encode(buf, burstCooldownTicks);
+        buf.writeDouble(ordersRangeBlocks);
     }
 
     private static CapabilitySnapshotPayload read(RegistryByteBuf buf) {
@@ -39,7 +41,8 @@ public record CapabilitySnapshotPayload(
                 PacketCodecs.VAR_INT.decode(buf),
                 PacketCodecs.VAR_INT.decode(buf),
                 PacketCodecs.VAR_INT.decode(buf),
-                PacketCodecs.VAR_INT.decode(buf)
+                PacketCodecs.VAR_INT.decode(buf),
+                buf.readDouble()
         );
     }
 

@@ -1,11 +1,14 @@
 package net.xansidev.ability.compulsion;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.BlockState;
@@ -58,7 +61,9 @@ public final class PlayerCompulsionManager {
     private static final long FOLLOW_STUCK_TICKS = 40L;
     private static final long TELEPORT_BACKOFF_TICKS = 60L;
     private static final double RETREAT_LOOKAHEAD_BLOCKS = 6.0;
-    private static final long NO_APPROACH_GRACE_TICKS = 100L;
+    private static final int SHOOTING_SEARCH_RADIUS = 8;
+    private static final long SHOOTING_REPATH_TICKS = 10L;
+    private static final int[] SHOOTING_STEP_HEIGHTS = {0, 1, -1};
     private static final long SYNC_INTERVAL_TICKS = 4L;
     private static final long MELEE_MIN_INTERVAL_TICKS = 10L;
     private static final long CROSSBOW_MIN_INTERVAL_TICKS = 20L;
@@ -71,6 +76,15 @@ public final class PlayerCompulsionManager {
     private static final int[][] CATCHUP_OFFSETS = buildCatchUpOffsets();
 
     private static final Map<UUID, PlayerOrderState> ACTIVE_STATES = new HashMap<>();
+    private static final ThreadLocal<ShotContext> SHOT_CONTEXT = new ThreadLocal<>();
+
+    private record ShotContext(UUID caster, UUID actor) {}
+
+    /** The projectile owner is marked only while vanilla fires an automated shot. */
+    public static UUID compelledShotCaster(Entity owner) {
+        ShotContext shot = SHOT_CONTEXT.get();
+        return shot != null && owner != null && owner.getUuid().equals(shot.actor()) ? shot.caster() : null;
+    }
 
     public record InstallOutcome(
             AbilityResultCode code,
@@ -98,6 +112,9 @@ public final class PlayerCompulsionManager {
 
         Vec3d lastProgressPos;
         long lastProgressTick;
+        Vec3d shootingWaypoint;
+        UUID shootingVictim;
+        long lastShootingSearchTick = -1L;
         long lastSyncTick = -1L;
 
         boolean lastPaused;
@@ -292,6 +309,7 @@ public final class PlayerCompulsionManager {
             ServerPlayerEntity caster,
             ServerPlayerEntity target,
             OrderRecord order,
+            int attackNoProgressGraceTicks,
             long tick
     ) {
         PlayerOrderState state = ACTIVE_STATES.get(target.getUuid());
@@ -323,7 +341,7 @@ public final class PlayerCompulsionManager {
                 yield stepFollow(world, caster, target, order, state, FOLLOW_STOP_DISTANCE, tick);
             }
             case PROTECT_ME -> stepProtect(registry, world, caster, target, order, state, tick);
-            case ATTACK -> stepAttack(world, caster, target, order, state, tick);
+            case ATTACK -> stepAttack(world, caster, target, order, state, attackNoProgressGraceTicks, tick);
         };
 
         if (intent == null) {
@@ -529,7 +547,9 @@ public final class PlayerCompulsionManager {
         Optional<UUID> threatId = registry.resolveProtectThreat(
                 caster.getUuid(),
                 tick,
-                OrderRegistry.DEFAULT_PROTECT_EVENT_MAX_AGE_TICKS
+                OrderRegistry.DEFAULT_PROTECT_EVENT_MAX_AGE_TICKS,
+                id -> world.getEntity(id) instanceof LivingEntity living
+                        && isEligiblePlayerCombatVictim(caster, target, living)
         );
         LivingEntity threat = null;
         if (threatId.isPresent()) {
@@ -545,6 +565,9 @@ public final class PlayerCompulsionManager {
             return stepFollow(world, caster, target, order, state, FOLLOW_STOP_DISTANCE, tick);
         }
 
+        if (!threat.getUuid().equals(order.activeProtectThreatUuid())) {
+            clearRangedUseIfActive(target, state);
+        }
         order.setActiveProtectThreatUuid(threat.getUuid());
         return stepCombatAndApproach(world, caster, target, threat, order, state, tick);
     }
@@ -555,6 +578,7 @@ public final class PlayerCompulsionManager {
             ServerPlayerEntity target,
             OrderRecord order,
             PlayerOrderState state,
+            int graceTicks,
             long tick
     ) {
         UUID victimUuid = order.capturedVictimUuid();
@@ -569,28 +593,29 @@ public final class PlayerCompulsionManager {
         }
 
         double distSq = target.squaredDistanceTo(victim);
-        double reach = target.getEntityInteractionRange();
         boolean holdingRanged = isHoldingRangedWeapon(target);
-        double engageRangeSq = holdingRanged ? RANGED_STOP_DISTANCE_SQ : (reach + 1.0) * (reach + 1.0);
-        boolean approached = distSq <= engageRangeSq
-                || distSq < order.lastDistanceSq() - 0.01
-                || order.lastAttackTick() == tick;
+        boolean canEngage = hasLineOfSight(world, target, victim)
+                && (holdingRanged ? distSq <= RANGED_STOP_DISTANCE_SQ
+                : isWithinMeleeReach(target, victim, target.getEntityInteractionRange()));
+        MotionIntent intent = stepCombatAndApproach(world, caster, target, victim, order, state, tick);
+        Vec3d previousPos = state.lastProgressPos;
+        boolean moved = updateProgress(target.getPos(), state, tick);
+        boolean closedDistance = moved && previousPos != null
+                && previousPos.squaredDistanceTo(victim.getPos()) > distSq + 0.25;
+        // Distance alone is not progress when a wall separates a ranged actor and victim.
+        boolean approached = canEngage || order.lastAttackTick() == tick
+                || (intent.hasWaypoint() && (closedDistance
+                || (holdingRanged && state.shootingWaypoint != null && moved)));
 
-        if (approached) {
-            order.setNoApproachSinceTick(-1L);
-        } else {
-            if (order.noApproachSinceTick() < 0L) {
-                order.setNoApproachSinceTick(tick);
-            } else if (tick - order.noApproachSinceTick() >= NO_APPROACH_GRACE_TICKS) {
-                clearRangedUseIfActive(target, state);
-                return null;
-            }
+        if (order.attackApproachExpired(approached, tick, graceTicks)) {
+            clearRangedUseIfActive(target, state);
+            Abberationz.LOGGER.info("Abberationz player Attack has no approach: target={}, victim={}",
+                    target.getGameProfile().getName(), victim.getName().getString());
+            return null;
         }
-        if (distSq < order.lastDistanceSq() || distSq <= engageRangeSq || order.lastAttackTick() == tick) {
-            order.setLastDistanceSq(distSq);
-        }
+        order.setLastDistanceSq(distSq);
 
-        return stepCombatAndApproach(world, caster, target, victim, order, state, tick);
+        return intent;
     }
 
     private static MotionIntent stepCombatAndApproach(
@@ -629,14 +654,14 @@ public final class PlayerCompulsionManager {
             );
         }
 
-        boolean stopForRanged = false;
-        if (item instanceof CrossbowItem || item instanceof BowItem) {
-            stopForRanged = target.squaredDistanceTo(victim) <= RANGED_STOP_DISTANCE_SQ;
+        boolean holdingRanged = item instanceof CrossbowItem || item instanceof BowItem;
+        boolean stopForRanged = holdingRanged && hasLos && target.squaredDistanceTo(victim) <= RANGED_STOP_DISTANCE_SQ;
+        if (holdingRanged) {
             if (item instanceof CrossbowItem && CrossbowItem.isCharged(mainHand)) {
                 clearRangedUseIfActive(target, state);
                 if (hasLos && !target.isUsingItem() && (state.lastCrossbowShotTick < 0L
                         || tick - state.lastCrossbowShotTick >= CROSSBOW_MIN_INTERVAL_TICKS)) {
-                    shootWithTemporaryAim(target, aimYaw, aimPitch, () -> mainHand.use(world, target, Hand.MAIN_HAND));
+                    shootWithTemporaryAim(caster, target, aimYaw, aimPitch, () -> mainHand.use(world, target, Hand.MAIN_HAND));
                     state.lastCrossbowShotTick = tick;
                     order.setLastAttackTick(tick);
                     Abberationz.LOGGER.info(
@@ -676,7 +701,7 @@ public final class PlayerCompulsionManager {
                     }
                 }
             } else if (target.getItemUseTime() >= BOW_FULL_DRAW_TICKS) {
-                shootWithTemporaryAim(target, aimYaw, aimPitch, target::stopUsingItem);
+                shootWithTemporaryAim(caster, target, aimYaw, aimPitch, target::stopUsingItem);
                 state.clearRangedState();
                 order.setLastAttackTick(tick);
                 Abberationz.LOGGER.info(
@@ -706,16 +731,23 @@ public final class PlayerCompulsionManager {
         }
 
         Vec3d targetPos = target.getPos();
-        Vec3d victimPos = victim.getPos();
-        boolean hasWaypoint = !stopForRanged && !isWithinMeleeReach(target, victim, Math.max(1.5, target.getEntityInteractionRange() * 0.8));
+        Vec3d waypoint = victim.getPos();
+        if (holdingRanged && !hasLos) {
+            waypoint = shootingWaypoint(world, target, victim, state, tick);
+        } else {
+            state.shootingWaypoint = null;
+            state.lastShootingSearchTick = -1L;
+        }
+        boolean hasWaypoint = waypoint != null && !stopForRanged
+                && (holdingRanged || !isWithinMeleeReach(target, victim, Math.max(1.5, target.getEntityInteractionRange() * 0.8)));
         boolean allowJump = hasWaypoint
-                && hasOneBlockStepAhead(world, targetPos, victimPos.x - targetPos.x, victimPos.z - targetPos.z);
+                && hasOneBlockStepAhead(world, targetPos, waypoint.x - targetPos.x, waypoint.z - targetPos.z);
 
         return new MotionIntent(
                 hasWaypoint,
-                victimPos.x,
-                victimPos.y,
-                victimPos.z,
+                hasWaypoint ? waypoint.x : 0.0,
+                hasWaypoint ? waypoint.y : 0.0,
+                hasWaypoint ? waypoint.z : 0.0,
                 allowJump,
                 hasLos,
                 aimYaw,
@@ -723,16 +755,24 @@ public final class PlayerCompulsionManager {
         );
     }
 
-    private static void shootWithTemporaryAim(ServerPlayerEntity player, float yaw, float pitch, Runnable action) {
+    private static void shootWithTemporaryAim(ServerPlayerEntity caster, ServerPlayerEntity player,
+            float yaw, float pitch, Runnable action) {
         float origYaw = player.getYaw();
         float origPitch = player.getPitch();
         float origHeadYaw = player.getHeadYaw();
+        ShotContext previous = SHOT_CONTEXT.get();
         try {
+            SHOT_CONTEXT.set(new ShotContext(caster.getUuid(), player.getUuid()));
             player.setYaw(yaw);
             player.setPitch(pitch);
             player.setHeadYaw(yaw);
             action.run();
         } finally {
+            if (previous == null) {
+                SHOT_CONTEXT.remove();
+            } else {
+                SHOT_CONTEXT.set(previous);
+            }
             player.setYaw(origYaw);
             player.setPitch(origPitch);
             player.setHeadYaw(origHeadYaw);
@@ -787,16 +827,79 @@ public final class PlayerCompulsionManager {
         if (!viewer.canSee(target)) {
             return false;
         }
-        Vec3d eyePos = viewer.getEyePos();
-        Vec3d targetCenter = target.getBoundingBox().getCenter();
+        return clearCombatRay(world, viewer, viewer.getEyePos(), target.getBoundingBox().getCenter());
+    }
+
+    private static boolean clearCombatRay(ServerWorld world, ServerPlayerEntity viewer, Vec3d from, Vec3d to) {
         BlockHitResult hit = world.raycast(new RaycastContext(
-                eyePos,
-                targetCenter,
+                from,
+                to,
                 RaycastContext.ShapeType.COLLIDER,
                 RaycastContext.FluidHandling.NONE,
                 viewer
         ));
         return hit.getType() == HitResult.Type.MISS;
+    }
+
+    private record ShootingStep(BlockPos position, BlockPos firstStep) {}
+
+    private static Vec3d shootingWaypoint(ServerWorld world, ServerPlayerEntity actor, LivingEntity victim,
+            PlayerOrderState state, long tick) {
+        if (victim.getUuid().equals(state.shootingVictim) && state.lastShootingSearchTick >= 0L
+                && tick - state.lastShootingSearchTick < SHOOTING_REPATH_TICKS
+                && (state.shootingWaypoint == null || actor.squaredDistanceTo(state.shootingWaypoint) > 0.25 * 0.25)) {
+            return state.shootingWaypoint;
+        }
+        state.shootingVictim = victim.getUuid();
+        state.lastShootingSearchTick = tick;
+        state.shootingWaypoint = findShootingWaypoint(world, actor, victim);
+        return state.shootingWaypoint;
+    }
+
+    /** Search nearby walkable ground for a position with a clear shot, returning its first walking step. */
+    private static Vec3d findShootingWaypoint(ServerWorld world, ServerPlayerEntity actor, LivingEntity victim) {
+        BlockPos start = actor.getBlockPos();
+        ArrayDeque<ShootingStep> queue = new ArrayDeque<>();
+        Set<BlockPos> visited = new HashSet<>();
+        queue.add(new ShootingStep(start, null));
+        visited.add(start);
+        while (!queue.isEmpty()) {
+            ShootingStep step = queue.removeFirst();
+            BlockPos pos = step.position();
+            Vec3d feet = Vec3d.ofBottomCenter(pos);
+            Vec3d eye = feet.add(0.0, actor.getEyeY() - actor.getY(), 0.0);
+            if (step.firstStep() != null && feet.squaredDistanceTo(victim.getPos()) <= RANGED_STOP_DISTANCE_SQ
+                    && clearCombatRay(world, actor, eye, victim.getEyePos())
+                    && clearCombatRay(world, actor, eye, victim.getBoundingBox().getCenter())) {
+                return Vec3d.ofBottomCenter(step.firstStep());
+            }
+            for (Direction direction : Direction.Type.HORIZONTAL) {
+                BlockPos adjacent = pos.offset(direction);
+                for (int dy : SHOOTING_STEP_HEIGHTS) {
+                    BlockPos next = adjacent.add(0, dy, 0);
+                    if (Math.abs(next.getX() - start.getX()) > SHOOTING_SEARCH_RADIUS
+                            || Math.abs(next.getZ() - start.getZ()) > SHOOTING_SEARCH_RADIUS
+                            || Math.abs(next.getY() - start.getY()) > 2
+                            || visited.contains(next) || !world.isChunkLoaded(next.getX() >> 4, next.getZ() >> 4)
+                            || !world.isInBuildLimit(next)) {
+                        continue;
+                    }
+                    Box box = actor.getBoundingBox().offset(Vec3d.ofBottomCenter(next).subtract(actor.getPos()));
+                    if (!isValidGroundSpot(world, actor, next, box)) {
+                        continue;
+                    }
+                    // A one-block rise needs headroom at takeoff; a drop needs clearance before falling.
+                    Box clearance = dy > 0 ? actor.getBoundingBox().offset(feet.add(0.0, 1.0, 0.0).subtract(actor.getPos()))
+                            : box.offset(0.0, 1.0, 0.0);
+                    if (dy != 0 && !world.isSpaceEmpty(actor, clearance)) {
+                        continue;
+                    }
+                    visited.add(next);
+                    queue.addLast(new ShootingStep(next, step.firstStep() == null ? next : step.firstStep()));
+                }
+            }
+        }
+        return null;
     }
 
     private static Optional<UUID> selectNearestAttackVictim(

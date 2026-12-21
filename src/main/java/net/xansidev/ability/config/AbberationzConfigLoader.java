@@ -120,6 +120,7 @@ public final class AbberationzConfigLoader {
                 + " (expected " + AbberationzConfig.CURRENT_CONFIG_VERSION + ")");
         }
 
+        boolean enabled = readOptionalBoolean(root, "$", "enabled", true, errors);
         RoleBindings roles = parseRoles(root, errors);
         MermaidConfig mermaid = parseMermaid(root, errors);
         OrdersConfig orders = parseOrders(root, errors);
@@ -133,7 +134,7 @@ public final class AbberationzConfigLoader {
 
         AbberationzConfig config = new AbberationzConfig(
             AbberationzConfig.CURRENT_CONFIG_VERSION,
-            true,
+            enabled,
             roles,
             mermaid,
             orders,
@@ -148,6 +149,7 @@ public final class AbberationzConfigLoader {
         Objects.requireNonNull(config, "config");
         JsonObject root = new JsonObject();
         root.addProperty("configVersion", config.configVersion());
+        root.addProperty("enabled", config.enabled());
 
         JsonObject roles = new JsonObject();
         roles.add("tado", uuidArray(config.roles().tado()));
@@ -168,6 +170,7 @@ public final class AbberationzConfigLoader {
         orders.addProperty("followDurationTicks", config.orders().followDurationTicks());
         orders.addProperty("protectDurationTicks", config.orders().protectDurationTicks());
         orders.addProperty("attackTimeoutTicks", config.orders().attackTimeoutTicks());
+        orders.addProperty("attackNoProgressGraceTicks", config.orders().attackNoProgressGraceTicks());
         orders.addProperty("attackVictimRadiusBlocks", config.orders().attackVictimRadiusBlocks());
         orders.addProperty("protectionRadiusBlocks", config.orders().protectionRadiusBlocks());
         orders.addProperty("maxActiveOrdersPerCaster", config.orders().maxActiveOrdersPerCaster());
@@ -329,8 +332,6 @@ public final class AbberationzConfigLoader {
             return "";
         }
         if (!MermaidStyleConfig.isValidStockTail(str.value())) {
-            errors.add(path + ": invalid stock tail '" + str.value()
-                + "' (expected '', 'default', 'ariel', 'h2o', or 'siren')");
             return "";
         }
         return MermaidStyleConfig.normalizeTail(str.value());
@@ -377,6 +378,8 @@ public final class AbberationzConfigLoader {
         int follow = readOptionalInt(obj, "orders", "followDurationTicks", d.followDurationTicks(), 1, MAX_TICKS, errors);
         int protect = readOptionalInt(obj, "orders", "protectDurationTicks", d.protectDurationTicks(), 1, MAX_TICKS, errors);
         int attack = readOptionalInt(obj, "orders", "attackTimeoutTicks", d.attackTimeoutTicks(), 1, MAX_TICKS, errors);
+        int attackGrace = readOptionalInt(obj, "orders", "attackNoProgressGraceTicks",
+            d.attackNoProgressGraceTicks(), 1, MAX_TICKS, errors);
         double attackVictimRadius = readOptionalDouble(obj, "orders", "attackVictimRadiusBlocks",
             d.attackVictimRadiusBlocks(), false, MAX_RANGE_BLOCKS, errors);
         double protectionRadius = readOptionalDouble(obj, "orders", "protectionRadiusBlocks",
@@ -390,6 +393,7 @@ public final class AbberationzConfigLoader {
             follow,
             protect,
             attack,
+            attackGrace,
             attackVictimRadius,
             protectionRadius,
             maxActive

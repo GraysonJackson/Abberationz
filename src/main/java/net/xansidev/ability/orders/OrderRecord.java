@@ -181,6 +181,17 @@ public final class OrderRecord {
         this.noApproachSinceTick = noApproachSinceTick;
     }
 
+    public boolean attackApproachExpired(boolean progressed, long tick, long graceTicks) {
+        if (progressed) {
+            noApproachSinceTick = -1L;
+            return false;
+        }
+        if (noApproachSinceTick < 0L) {
+            noApproachSinceTick = tick;
+        }
+        return tick - noApproachSinceTick >= graceTicks;
+    }
+
     public UUID activeProtectThreatUuid() {
         return activeProtectThreatUuid;
     }

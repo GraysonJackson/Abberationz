@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
@@ -44,6 +45,7 @@ import net.xansidev.ability.net.CapabilitySnapshotPayload;
 import net.xansidev.ability.net.PerformAbilityPayload;
 import net.xansidev.ability.net.SelectTargetPayload;
 import net.xansidev.ability.orders.GhostyOrderManager;
+import net.xansidev.ability.orders.OrderTargeting;
 import net.xansidev.ability.server.AbilityRequestValidator.ValidationResult;
 import net.xansidev.ability.server.AbilityValidationContext.TargetSnapshot;
 import net.xansidev.ability.shriek.ShriekService;
@@ -90,6 +92,7 @@ public final class AbilityServerService {
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> SESSION.clearAll());
+        ServerTickEvents.END_SERVER_TICK.register(AbilityServerService::pruneSelections);
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayerEntity player = handler.getPlayer();
@@ -153,7 +156,8 @@ public final class AbilityServerService {
                 config.orders().cooldownTicks(),
                 config.shriek().cooldownTicks(),
                 config.fireball().cooldownTicks(),
-                config.ignitionBurst().cooldownTicks()
+                config.ignitionBurst().cooldownTicks(),
+                config.orders().rangeBlocks()
         );
         ServerPlayNetworking.send(player, snapshot);
         Abberationz.LOGGER.info(
@@ -185,26 +189,17 @@ public final class AbilityServerService {
         if (!player.isAlive() || player.isSpectator()) {
             return;
         }
+        SESSION.clearSelection(casterUuid);
         if (payload.entityId() == AbilityProtocol.NO_ENTITY_ID) {
-            SESSION.clearSelection(casterUuid);
             return;
         }
 
-        Entity target = player.getServerWorld().getEntityById(payload.entityId());
-        if (!(target instanceof LivingEntity living)) {
-            return;
-        }
-        if (!living.isAlive() || living.isSpectator()) {
-            return;
-        }
-        if (living.getUuid().equals(casterUuid)) {
-            return;
-        }
-        if (!living.getUuid().equals(payload.targetUuid())) {
-            return;
-        }
         double maxRange = config.orders().rangeBlocks();
-        if (player.squaredDistanceTo(living) > maxRange * maxRange) {
+        LivingEntity living = OrderTargeting.findFirst(player, maxRange);
+        if (living == null || living.getId() != payload.entityId()
+                || !living.getUuid().equals(payload.targetUuid())
+                || !hasClearLineOfSight(player, living)) {
+            player.sendMessage(Text.translatable(AbilityResultCode.RESELECT_TARGET.translationKey()), true);
             return;
         }
 
@@ -215,6 +210,20 @@ public final class AbilityServerService {
                 server.getTicks(),
                 AbilityProtocol.SELECTION_TTL_TICKS
         );
+    }
+
+    private static void pruneSelections(MinecraftServer server) {
+        double range = CONFIG.get().orders().rangeBlocks();
+        for (ServerPlayerEntity caster : server.getPlayerManager().getPlayerList()) {
+            SESSION.getSelection(caster.getUuid(), server.getTicks()).ifPresent(selection -> {
+                Entity target = caster.getServerWorld().getEntityById(selection.entityId());
+                if (!caster.isAlive() || caster.isSpectator()
+                        || !OrderTargeting.isAvailable(caster, target, range)
+                        || !target.getUuid().equals(selection.uuid())) {
+                    SESSION.clearSelection(caster.getUuid());
+                }
+            });
+        }
     }
 
     private static void handlePerformAbility(
@@ -261,6 +270,12 @@ public final class AbilityServerService {
         }
 
         AbilityAction action = result.action();
+        if (action.requiresTarget() && !OrderTargeting.isStillAimedAt(
+                player, player.getServerWorld().getEntityById(payload.targetEntityId()), config.orders().rangeBlocks())) {
+            SESSION.clearSelection(casterUuid);
+            sendResult(player, payload.actionWireId(), AbilityResultCode.RESELECT_TARGET, payload.requestId(), 0);
+            return;
+        }
         AbilityResultCode code = switch (action) {
             case ORDER_RELEASE -> GhostyOrderManager.releaseForCaster(player);
             case ORDER_MOVE_AWAY, ORDER_FOLLOW_ME, ORDER_PROTECT_ME, ORDER_ATTACK ->
@@ -278,6 +293,9 @@ public final class AbilityServerService {
         }
         if (code.accepted() || action == AbilityAction.ORDER_RELEASE) {
             SESSION.recordRequest(casterUuid, payload.requestId());
+            if (action.requiresTarget() || action == AbilityAction.ORDER_RELEASE) {
+                SESSION.clearSelection(casterUuid);
+            }
         }
         sendResult(player, payload.actionWireId(), code, payload.requestId(), cooldown);
     }
@@ -298,7 +316,8 @@ public final class AbilityServerService {
         }
 
         boolean clientCompatible = !(target instanceof ServerPlayerEntity targetPlayer)
-                || ServerPlayNetworking.canSend(targetPlayer, PlayerCompulsionPayload.ID);
+                || (ServerPlayNetworking.canSend(targetPlayer, PlayerCompulsionPayload.ID)
+                    && ServerPlayNetworking.canSend(targetPlayer, CapabilitySnapshotPayload.ID));
         boolean allowedByPolicy = isAllowedByPolicy(server, payload.actionWireId(), target);
 
         return new TargetSnapshot(
@@ -367,7 +386,7 @@ public final class AbilityServerService {
     private static int executeStatus(ServerCommandSource source, ServerPlayerEntity target) {
         AbberationzConfig config = CONFIG.get();
         RoleBindings roles = config.roles();
-        String configStatus = config.enabled() ? "valid" : "invalid (new powers disabled)";
+        String configStatus = config.enabled() ? "valid" : "disabled (new powers unavailable)";
         StringBuilder message = new StringBuilder();
         message.append("Abberationz status: protocol=").append(AbilityProtocol.PROTOCOL_VERSION)
                 .append(", config=").append(configStatus)

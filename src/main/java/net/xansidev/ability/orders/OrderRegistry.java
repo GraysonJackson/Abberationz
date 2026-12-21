@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * Pure-Java registry tracking active Ghosty orders, per-caster retaliation exceptions,
@@ -50,8 +51,7 @@ public final class OrderRegistry {
     private final Map<UUID, List<OrderRecord>> ordersByCaster = new HashMap<>();
     private final Map<UUID, OrderRecord> ordersByTarget = new HashMap<>();
     private final Map<UUID, Set<UUID>> retaliationAllowed = new HashMap<>();
-    private final Map<UUID, CombatEvent> lastIncomingByCaster = new HashMap<>();
-    private final Map<UUID, CombatEvent> lastOutgoingByCaster = new HashMap<>();
+    private final Map<UUID, List<CombatEvent>> combatEventsByCaster = new HashMap<>();
     private long nextRevision = 1L;
 
     /**
@@ -267,7 +267,7 @@ public final class OrderRegistry {
         if (casterUuid == null || victimUuid == null || casterUuid.equals(victimUuid)) {
             return;
         }
-        lastOutgoingByCaster.put(casterUuid, new CombatEvent(victimUuid, false, tick));
+        recordCombatEvent(casterUuid, new CombatEvent(victimUuid, false, tick));
         if (hasStoredOrder(casterUuid)) {
             retaliationAllowed.computeIfAbsent(casterUuid, ignored -> new HashSet<>()).add(victimUuid);
         }
@@ -277,22 +277,39 @@ public final class OrderRegistry {
         if (casterUuid == null || attackerUuid == null || casterUuid.equals(attackerUuid)) {
             return;
         }
-        lastIncomingByCaster.put(casterUuid, new CombatEvent(attackerUuid, true, tick));
+        recordCombatEvent(casterUuid, new CombatEvent(attackerUuid, true, tick));
     }
 
     public synchronized Optional<UUID> resolveProtectThreat(UUID casterUuid, long currentTick, long maxAgeTicks) {
-        if (casterUuid == null || maxAgeTicks < 0L) {
+        return resolveProtectThreat(casterUuid, currentTick, maxAgeTicks, ignored -> true);
+    }
+
+    public synchronized Optional<UUID> resolveProtectThreat(
+            UUID casterUuid, long currentTick, long maxAgeTicks, Predicate<UUID> isEligible
+    ) {
+        List<CombatEvent> events = combatEventsByCaster.get(casterUuid);
+        if (events == null || maxAgeTicks < 0L) {
             return Optional.empty();
         }
-        CombatEvent incoming = validEventOrPrune(lastIncomingByCaster, casterUuid, currentTick, maxAgeTicks);
-        if (incoming != null) {
-            return Optional.of(incoming.otherUuid());
+        events.removeIf(event -> currentTick - event.tick() > maxAgeTicks);
+        if (events.isEmpty()) {
+            combatEventsByCaster.remove(casterUuid);
         }
-        CombatEvent outgoing = validEventOrPrune(lastOutgoingByCaster, casterUuid, currentTick, maxAgeTicks);
-        if (outgoing != null) {
-            return Optional.of(outgoing.otherUuid());
+
+        // The newest eligible incoming attacker takes precedence over outgoing hits.
+        UUID outgoing = null;
+        for (CombatEvent event : events) {
+            if (event.tick() > currentTick || !isEligible.test(event.otherUuid())) {
+                continue;
+            }
+            if (event.incomingToCaster()) {
+                return Optional.of(event.otherUuid());
+            }
+            if (outgoing == null) {
+                outgoing = event.otherUuid();
+            }
         }
-        return Optional.empty();
+        return Optional.ofNullable(outgoing);
     }
 
     public synchronized boolean isRetaliationAllowed(UUID casterUuid, UUID mobUuid) {
@@ -326,8 +343,7 @@ public final class OrderRegistry {
         ordersByCaster.clear();
         ordersByTarget.clear();
         retaliationAllowed.clear();
-        lastIncomingByCaster.clear();
-        lastOutgoingByCaster.clear();
+        combatEventsByCaster.clear();
     }
 
     private boolean hasStoredOrder(UUID casterUuid) {
@@ -357,8 +373,7 @@ public final class OrderRegistry {
 
     private void clearCasterTransientState(UUID casterUuid) {
         retaliationAllowed.remove(casterUuid);
-        lastIncomingByCaster.remove(casterUuid);
-        lastOutgoingByCaster.remove(casterUuid);
+        combatEventsByCaster.remove(casterUuid);
     }
 
     private void removeMobFromRetaliationSets(UUID mobUuid) {
@@ -372,24 +387,11 @@ public final class OrderRegistry {
         }
     }
 
-    private static CombatEvent validEventOrPrune(
-        Map<UUID, CombatEvent> events,
-        UUID casterUuid,
-        long currentTick,
-        long maxAgeTicks
-    ) {
-        CombatEvent event = events.get(casterUuid);
-        if (event == null) {
-            return null;
-        }
-        long age = currentTick - event.tick();
-        if (age < 0L) {
-            return null;
-        }
-        if (age > maxAgeTicks) {
-            events.remove(casterUuid);
-            return null;
-        }
-        return event;
+    private void recordCombatEvent(UUID casterUuid, CombatEvent event) {
+        List<CombatEvent> events = combatEventsByCaster.computeIfAbsent(casterUuid, ignored -> new ArrayList<>());
+        events.removeIf(previous -> event.tick() - previous.tick() > DEFAULT_PROTECT_EVENT_MAX_AGE_TICKS
+                || (previous.incomingToCaster() == event.incomingToCaster()
+                && previous.otherUuid().equals(event.otherUuid())));
+        events.add(0, event);
     }
 }

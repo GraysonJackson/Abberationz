@@ -1,6 +1,7 @@
 package net.xansidev.ability.poe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,25 @@ import org.junit.jupiter.api.Test;
 class PoeDoubleJumpCreditTest {
 
     private static final float EPS = 1e-4f;
+
+    @Test
+    void observedSecondBoostRequiresRenewedImpulseAndBallisticContinuation() {
+        assertTrue(PoeDoubleJumpService.matchesBoostImpulse(-0.152, 0.65));
+        assertTrue(PoeDoubleJumpService.matchesBoostImpulse(0.333, 0.65));
+        assertTrue(PoeDoubleJumpService.matchesBoostContinuation(0.65, 0.5586, 0.08));
+        assertFalse(PoeDoubleJumpService.matchesBoostContinuation(0.65, 0.0, 0.08));
+        assertFalse(PoeDoubleJumpService.matchesBoostContinuation(0.65, -0.9, 0.08));
+    }
+
+    @Test
+    void ordinaryJumpAfterForgedAirborneRequestCannotBeASecondBoost() {
+        // The reproduced single-jump trace first moves +.42, then +.3332.
+        assertFalse(PoeDoubleJumpService.matchesBoostImpulse(0.42, 0.3332));
+        assertFalse(PoeDoubleJumpService.matchesBoostImpulse(0.3332, 0.248));
+        // Jump Boost can make a first jump move .65, but continuation decelerates.
+        assertFalse(PoeDoubleJumpService.matchesBoostImpulse(0.74, 0.65));
+        assertFalse(PoeDoubleJumpService.matchesBoostImpulse(-0.152, 1.0));
+    }
 
     @Test
     void exactReproClearsLandingFallDamage() {

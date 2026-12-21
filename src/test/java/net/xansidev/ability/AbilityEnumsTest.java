@@ -159,7 +159,7 @@ class AbilityEnumsTest {
         assertEquals(1, acceptedCount, "Only ACCEPTED may have accepted=true");
         assertTrue(AbilityResultCode.ACCEPTED.accepted());
         assertEquals(Optional.empty(), AbilityResultCode.fromWireId(-1));
-        assertEquals(Optional.empty(), AbilityResultCode.fromWireId(17));
+        assertEquals(Optional.empty(), AbilityResultCode.fromWireId(18));
         assertEquals(Optional.empty(), AbilityResultCode.fromWireId(999));
     }
 }

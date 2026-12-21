@@ -14,6 +14,7 @@ import net.minecraft.entity.ai.brain.Brain;
 import net.minecraft.entity.ai.brain.MemoryModuleType;
 import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.ai.pathing.EntityNavigation;
+import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.boss.dragon.EnderDragonEntity;
@@ -75,6 +76,7 @@ public final class MobOrderSupport {
 
     private static final Map<Long, Vec3d> LAST_MOB_POS = new HashMap<>();
     private static final Map<Long, Vec3d> LAST_CASTER_POS = new HashMap<>();
+    private static final Map<Long, Vec3d> LAST_VICTIM_POS = new HashMap<>();
 
     public record SupportResult(boolean supported, String reason) {
         public static SupportResult ok() {
@@ -92,6 +94,7 @@ public final class MobOrderSupport {
     public static void clearCaches() {
         LAST_MOB_POS.clear();
         LAST_CASTER_POS.clear();
+        LAST_VICTIM_POS.clear();
     }
 
     public static SupportResult checkTargetSupport(Entity target) {
@@ -410,7 +413,7 @@ public final class MobOrderSupport {
         order.setLastDistanceSq(distSq);
     }
 
-    public static void tryAttackTarget(
+    public static boolean tryAttackTarget(
             ServerWorld world,
             MobEntity mob,
             LivingEntity victim,
@@ -418,7 +421,7 @@ public final class MobOrderSupport {
             long tick
     ) {
         if (victim == null || !victim.isAlive() || victim.isRemoved() || victim.isInvulnerable()) {
-            return;
+            return false;
         }
 
         if (mob.getTarget() != victim) {
@@ -444,8 +447,9 @@ public final class MobOrderSupport {
         }
 
         double reach = Math.max(2.5, mob.getWidth() + victim.getWidth() + 0.8);
+        boolean inReach = distSq <= reach * reach && mob.canSee(victim);
         boolean cooldownReady = order.lastAttackTick() < 0L || tick - order.lastAttackTick() >= ATTACK_INTERVAL_TICKS;
-        if (cooldownReady && distSq <= reach * reach && mob.canSee(victim)) {
+        if (cooldownReady && inReach) {
             EntityAttributeInstance attackAttr = mob.getAttributeInstance(EntityAttributes.GENERIC_ATTACK_DAMAGE);
             float damage = attackAttr != null ? (float) attackAttr.getValue() : FALLBACK_ATTACK_DAMAGE;
             if (damage <= 0.0f) {
@@ -455,14 +459,32 @@ public final class MobOrderSupport {
             order.setLastAttackTick(tick);
         }
 
-        updateProgress(mob.getPos(), order, tick);
-        order.setLastDistanceSq(distSq);
+        Vec3d mobPos = mob.getPos();
+        Vec3d victimPos = victim.getPos();
+        Vec3d previousVictimPos = LAST_VICTIM_POS.get(order.revision());
+        if (previousVictimPos == null || previousVictimPos.squaredDistanceTo(victimPos) >= MIN_PROGRESS_SQ) {
+            // Measure approach against the current victim position, even after the victim moves away.
+            Vec3d previousMobPos = LAST_MOB_POS.getOrDefault(order.revision(), mobPos);
+            order.setLastDistanceSq(previousMobPos.squaredDistanceTo(victimPos));
+            LAST_VICTIM_POS.put(order.revision(), victimPos);
+        }
+        boolean moved = updateProgress(mobPos, order, tick);
+        Path path = nav == null ? null : nav.getCurrentPath();
+        boolean pathProgress = moved && path != null && path.reachesTarget();
+        boolean approached = Math.sqrt(distSq) + MIN_PROGRESS_BLOCKS <= Math.sqrt(order.lastDistanceSq());
+        if (approached) {
+            order.setLastDistanceSq(distSq);
+        }
+        // Native attacks (including ranged mobs) count as combat progress too.
+        boolean hit = victim.getAttacker() == mob && victim.age - victim.getLastAttackedTime() <= 1;
+        return inReach || pathProgress || approached || hit;
     }
 
     public static void cleanupMob(MobEntity mob, OrderRecord order) {
         if (order != null) {
             LAST_MOB_POS.remove(order.revision());
             LAST_CASTER_POS.remove(order.revision());
+            LAST_VICTIM_POS.remove(order.revision());
         }
         if (mob == null) {
             return;

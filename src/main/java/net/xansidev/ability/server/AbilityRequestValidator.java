@@ -101,6 +101,11 @@ public final class AbilityRequestValidator {
             if (!target.hasLineOfSight()) {
                 return reject(AbilityResultCode.NO_LINE_OF_SIGHT, action);
             }
+            if (session == null || session.getSelection(casterUuid, ctx.serverTick())
+                    .filter(selection -> selection.entityId() == target.entityId()
+                            && selection.uuid().equals(target.actualUuid())).isEmpty()) {
+                return reject(AbilityResultCode.RESELECT_TARGET, action);
+            }
         }
 
         return new ValidationResult(AbilityResultCode.ACCEPTED, action, 0L);

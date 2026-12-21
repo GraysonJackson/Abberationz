@@ -82,6 +82,7 @@ class AbberationzConfigLoaderTest {
         assertEquals(1200, orders.followDurationTicks());
         assertEquals(1200, orders.protectDurationTicks());
         assertEquals(1200, orders.attackTimeoutTicks());
+        assertEquals(100, orders.attackNoProgressGraceTicks());
         assertEquals(5.0, orders.attackVictimRadiusBlocks());
         assertEquals(6.0, orders.protectionRadiusBlocks());
         assertEquals(1, orders.maxActiveOrdersPerCaster());
@@ -292,6 +293,7 @@ class AbberationzConfigLoaderTest {
 
         // Float where int expected
         assertInvalidNamingField("{ \"configVersion\": 1, \"orders\": { \"cooldownTicks\": 40.5 } }", "orders.cooldownTicks");
+        assertInvalidNamingField("{ \"configVersion\": 1, \"orders\": { \"attackNoProgressGraceTicks\": 0 } }", "orders.attackNoProgressGraceTicks");
         assertInvalidNamingField("{ \"configVersion\": 1, \"orders\": { \"maxActiveOrdersPerCaster\": 1.0 } }", "orders.maxActiveOrdersPerCaster");
         assertInvalidNamingField("{ \"configVersion\": 1, \"fireball\": { \"burnTicks\": 80.25 } }", "fireball.burnTicks");
 
@@ -320,7 +322,7 @@ class AbberationzConfigLoaderTest {
             true,
             new RoleBindings(Set.of(TADO_UUID), Set.of(GHOSTY_UUID), Set.of(BAAASHI_UUID)),
             new MermaidConfig(true),
-            new OrdersConfig(20, 8.0, 300, 900, 1000, 1100, 4.5, 7.5, 2),
+            new OrdersConfig(20, 8.0, 300, 900, 1000, 1100, 70, 4.5, 7.5, 2),
             new ShriekConfig(100, 12.0, 6.5),
             new FireballConfig(120, 5.0, 60, 80),
             new IgnitionBurstConfig(140, 5.5, 40, 1.5)
@@ -363,7 +365,7 @@ class AbberationzConfigLoaderTest {
                         false, MermaidStyleConfig.NO_COLOR, false, true)
                 )
             ),
-            new OrdersConfig(0, 12.5, 250, 600, 700, 800, 3.5, 9.0, 3),
+            new OrdersConfig(0, 12.5, 250, 600, 700, 800, 150, 3.5, 9.0, 3),
             new ShriekConfig(90, 15.0, 10.5),
             new FireballConfig(110, 6.0, 100, 120),
             new IgnitionBurstConfig(150, 6.5, 60, 2.5)
@@ -465,6 +467,32 @@ class AbberationzConfigLoaderTest {
     }
 
     @Test
+    void disabledConfigRoundTripsWithoutRolePermissions() {
+        LoadResult result = AbberationzConfigLoader.parseAndValidate("""
+                { "configVersion": 1, "enabled": false,
+                  "roles": { "ghosty": ["%s"] } }
+                """.formatted(GHOSTY_UUID));
+        assertTrue(result.valid());
+        assertFalse(result.config().enabled());
+        assertEquals(Set.of(GHOSTY_UUID), result.config().roles().ghosty());
+        assertEquals(Set.of(), result.config().permissionsFor(GHOSTY_UUID));
+        assertEquals(result.config(), AbberationzConfigLoader.parseAndValidate(
+                AbberationzConfigLoader.toJson(result.config())).config());
+        assertInvalidNamingField("{\"configVersion\":1,\"enabled\":\"false\"}", "enabled");
+    }
+
+    @Test
+    void unknownStockTailFallsBackWithoutDisablingAbilities() {
+        LoadResult result = AbberationzConfigLoader.parseAndValidate("""
+                { "configVersion": 1, "roles": { "tado": ["%s"] },
+                  "mermaid": { "styles": { "%s": { "tail": "shark" } } } }
+                """.formatted(TADO_UUID, TADO_UUID));
+        assertTrue(result.valid());
+        assertEquals(Set.of(AbilityPermission.MERMAID), result.config().permissionsFor(TADO_UUID));
+        assertEquals(MermaidStyleConfig.DEFAULT, result.config().mermaid().styleFor(TADO_UUID));
+    }
+
+    @Test
     void invalidMermaidStylesAndDryOutTicksFailSafelyWithExactFieldNames() {
         // dryOutTicks bounds & type
         assertInvalidNamingField(
@@ -524,13 +552,7 @@ class AbberationzConfigLoaderTest {
             "mermaid.styles." + TADO_UUID.toString().toUpperCase(Locale.ROOT)
         );
 
-        // Invalid tail name & non-string tail
-        assertInvalidNamingField(
-            """
-                { "configVersion": 1, "mermaid": { "styles": { "%s": { "tail": "shark" } } } }
-                """.formatted(TADO_UUID),
-            "mermaid.styles." + TADO_UUID + ".tail"
-        );
+        // Non-string tail
         assertInvalidNamingField(
             """
                 { "configVersion": 1, "mermaid": { "styles": { "%s": { "tail": 1 } } } }

@@ -54,7 +54,8 @@ public final class AbilityClientNetworking {
                             payload.ordersCooldownTicks(),
                             payload.shriekCooldownTicks(),
                             payload.fireballCooldownTicks(),
-                            payload.burstCooldownTicks()
+                            payload.burstCooldownTicks(),
+                            payload.ordersRangeBlocks()
                     );
                     ClientAbilityState.setSnapshot(snapshot);
                     Abberationz.LOGGER.info(

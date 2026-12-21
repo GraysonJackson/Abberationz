@@ -9,16 +9,12 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.passive.AnimalEntity;
 import net.minecraft.entity.projectile.ProjectileUtil;
 import net.minecraft.text.Text;
-import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.EntityHitResult;
-import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.RaycastContext;
 import net.xansidev.ability.AbilityPermission;
 import net.xansidev.ability.AbilityProtocol;
 import net.xansidev.ability.client.AbilityClientNetworking;
@@ -26,6 +22,7 @@ import net.xansidev.ability.client.ClientAbilityState;
 import net.xansidev.ability.compulsion.client.CompulsionHudOverlay;
 import net.xansidev.ability.fire.client.BaaashiFireClientHandler;
 import net.xansidev.ability.orders.client.ClientGhostyOrderState;
+import net.xansidev.ability.orders.OrderTargeting;
 import net.xansidev.ability.orders.client.GhostyOrderScreen;
 import net.xansidev.ability.shriek.client.ShriekClientHandler;
 import net.xansidev.client.CharmScreen;
@@ -88,44 +85,10 @@ public class AbberationzClient implements ClientModInitializer {
     }
 
     private static LivingEntity findLookedAtGhostyTarget(MinecraftClient client) {
-        Entity cam = client.getCameraEntity();
-        if (cam == null || client.world == null || client.player == null) return null;
-
-        double range = 6.0;
-        Vec3d start = cam.getCameraPosVec(1.0f);
-        Vec3d look = cam.getRotationVec(1.0f);
-        Vec3d end = start.add(look.multiply(range));
-
-        BlockHitResult blockHit = client.world.raycast(new RaycastContext(
-                start,
-                end,
-                RaycastContext.ShapeType.COLLIDER,
-                RaycastContext.FluidHandling.NONE,
-                cam
-        ));
-        Vec3d entityEnd = end;
-        double maxDistSq = range * range;
-        if (blockHit.getType() != HitResult.Type.MISS) {
-            entityEnd = blockHit.getPos();
-            maxDistSq = start.squaredDistanceTo(entityEnd);
-        }
-
-        Box box = cam.getBoundingBox().stretch(entityEnd.subtract(start)).expand(1.0);
-        EntityHitResult hit = ProjectileUtil.raycast(
-                cam,
-                start,
-                entityEnd,
-                box,
-                e -> e instanceof LivingEntity living
-                        && !living.isSpectator()
-                        && living.isAlive()
-                        && !(living instanceof ArmorStandEntity)
-                        && living != client.player
-                        && living != cam,
-                maxDistSq
-        );
-
-        return hit != null ? (LivingEntity) hit.getEntity() : null;
+        if (client.player == null || client.world == null) return null;
+        double range = ClientAbilityState.snapshot()
+                .map(ClientAbilityState.Snapshot::ordersRangeBlocks).orElse(6.0);
+        return OrderTargeting.findFirst(client.player, range);
     }
 
     // Finds the animal under the crosshair, up to 20 blocks away. Only AnimalEntity counts.

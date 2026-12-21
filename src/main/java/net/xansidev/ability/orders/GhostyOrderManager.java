@@ -522,6 +522,7 @@ public final class GhostyOrderManager {
                             caster,
                             targetPlayer,
                             order,
+                            config.orders().attackNoProgressGraceTicks(),
                             tick
                     );
                     if (completed) {
@@ -548,7 +549,7 @@ public final class GhostyOrderManager {
                 ACTIVE_CASTER_TARGET_IDS.put(casterUuid, mob.getId());
                 clearTargetingOnCaster(mob, caster);
 
-                boolean completed = stepOrder(casterWorld, caster, mob, order, tick);
+                boolean completed = stepOrder(casterWorld, caster, mob, order, config.orders().attackNoProgressGraceTicks(), tick);
                 if (completed) {
                     removeSingleOrder(server, order, "completed");
                     changed = true;
@@ -575,6 +576,7 @@ public final class GhostyOrderManager {
             ServerPlayerEntity caster,
             MobEntity mob,
             OrderRecord order,
+            int attackGraceTicks,
             long tick
     ) {
         return switch (order.kind()) {
@@ -587,7 +589,7 @@ public final class GhostyOrderManager {
                 stepProtect(world, caster, mob, order, tick);
                 yield false;
             }
-            case ATTACK -> stepAttack(world, caster, mob, order, tick);
+            case ATTACK -> stepAttack(world, caster, mob, order, attackGraceTicks, tick);
         };
     }
 
@@ -601,28 +603,27 @@ public final class GhostyOrderManager {
         Optional<UUID> threatId = REGISTRY.resolveProtectThreat(
                 caster.getUuid(),
                 tick,
-                OrderRegistry.DEFAULT_PROTECT_EVENT_MAX_AGE_TICKS
+                OrderRegistry.DEFAULT_PROTECT_EVENT_MAX_AGE_TICKS,
+                uuid -> world.getEntity(uuid) instanceof LivingEntity living
+                        && MobOrderSupport.isEligibleCombatVictim(caster, mob, living)
         );
-        LivingEntity threat = null;
-        if (threatId.isPresent()) {
-            Entity entity = world.getEntity(threatId.get());
-            if (entity instanceof LivingEntity living && MobOrderSupport.isEligibleCombatVictim(caster, mob, living)) {
-                threat = living;
+        LivingEntity threat = (LivingEntity) threatId.map(world::getEntity).orElse(null);
+
+        UUID previousThreat = order.activeProtectThreatUuid();
+        if (previousThreat != null && !previousThreat.equals(threatId.orElse(null))) {
+            if (mob.getTarget() != null && mob.getTarget().getUuid().equals(previousThreat)) {
+                mob.setTarget(null);
             }
+            MobOrderSupport.clearOwnedBrainMemories(mob, order);
+            order.setLastRepathTick(-1L);
         }
+        order.setActiveProtectThreatUuid(threatId.orElse(null));
 
         if (threat == null) {
-            if (order.activeProtectThreatUuid() != null) {
-                if (mob.getTarget() != null && mob.getTarget().getUuid().equals(order.activeProtectThreatUuid())) {
-                    mob.setTarget(null);
-                }
-                order.setActiveProtectThreatUuid(null);
-            }
             MobOrderSupport.stepFollow(world, mob, caster, order, tick, 4.0);
             return;
         }
 
-        order.setActiveProtectThreatUuid(threat.getUuid());
         MobOrderSupport.tryAttackTarget(world, mob, threat, order, tick);
     }
 
@@ -631,6 +632,7 @@ public final class GhostyOrderManager {
             ServerPlayerEntity caster,
             MobEntity mob,
             OrderRecord order,
+            int attackGraceTicks,
             long tick
     ) {
         UUID victimUuid = order.capturedVictimUuid();
@@ -641,8 +643,13 @@ public final class GhostyOrderManager {
         if (!(entity instanceof LivingEntity victim) || !MobOrderSupport.isEligibleCombatVictim(caster, mob, victim)) {
             return true;
         }
-        MobOrderSupport.tryAttackTarget(world, mob, victim, order, tick);
-        return false;
+        boolean progressed = MobOrderSupport.tryAttackTarget(world, mob, victim, order, tick);
+        boolean expired = order.attackApproachExpired(progressed, tick, attackGraceTicks);
+        if (expired) {
+            Abberationz.LOGGER.info("Abberationz ATTACK no valid approach: caster={}, target={}, victim={}, graceTicks={}",
+                    caster.getGameProfile().getName(), mob.getUuid(), victimUuid, attackGraceTicks);
+        }
+        return expired;
     }
 
     private static int suppressNearbyHostiles(

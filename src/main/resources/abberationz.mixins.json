@@ -10,6 +10,8 @@
 		"AbstractPiglinTargetMixin",
 		"PiglinBruteTargetingMixin",
 		"ServerPlayNetworkHandlerMixin",
+		"CompelledProjectileMixin",
+		"CompelledProjectileDamageMixin",
 		"PoeFallDamageMixin",
 		"PoeLandingMixin"
 	],

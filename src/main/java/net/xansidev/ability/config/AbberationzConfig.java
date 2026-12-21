@@ -169,12 +169,13 @@ public record AbberationzConfig(
         int followDurationTicks,
         int protectDurationTicks,
         int attackTimeoutTicks,
+        int attackNoProgressGraceTicks,
         double attackVictimRadiusBlocks,
         double protectionRadiusBlocks,
         int maxActiveOrdersPerCaster
     ) {
         public static OrdersConfig defaults() {
-            return new OrdersConfig(40, 6.0, 400, 1200, 1200, 1200, 5.0, 6.0, 1);
+            return new OrdersConfig(40, 6.0, 400, 1200, 1200, 1200, 100, 5.0, 6.0, 1);
         }
     }
 

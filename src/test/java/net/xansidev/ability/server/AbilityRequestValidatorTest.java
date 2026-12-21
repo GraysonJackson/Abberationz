@@ -38,6 +38,7 @@ class AbilityRequestValidatorTest {
     @Test
     void validTargetedOrderAndNonTargetedAbilitiesAreAccepted() {
         AbilitySessionState session = new AbilitySessionState();
+        session.setSelection(CASTER_UUID, 7, TARGET_UUID, 100L, 200);
 
         for (AbilityAction targeted : Set.of(
             AbilityAction.ORDER_MOVE_AWAY,
@@ -263,6 +264,7 @@ class AbilityRequestValidatorTest {
     @Test
     void cooldownEnforcedWithExactRemainingTicksReleaseBypassAndAccurateExpiry() {
         AbilitySessionState session = new AbilitySessionState();
+        session.setSelection(CASTER_UUID, 7, TARGET_UUID, 100L, 200);
         session.startCooldown(CASTER_UUID, AbilityAction.ORDER_MOVE_AWAY, 100L, 40);
 
         ValidationResult onCooldown = AbilityRequestValidator.validate(
@@ -311,6 +313,7 @@ class AbilityRequestValidatorTest {
     @Test
     void targetedValidationChecksCoverEveryFailureModeAndExactRangeBoundary() {
         AbilitySessionState session = new AbilitySessionState();
+        session.setSelection(CASTER_UUID, 7, TARGET_UUID, 100L, 200);
 
         // Missing target (null and exists=false)
         assertDenied(
@@ -505,6 +508,22 @@ class AbilityRequestValidatorTest {
             ),
             AbilityResultCode.NO_LINE_OF_SIGHT
         );
+    }
+
+    @Test
+    void targetedOrderRequiresCurrentMatchingSelection() {
+        AbilitySessionState session = new AbilitySessionState();
+        AbilityValidationContext request = validContext(
+                AbilityAction.ORDER_FOLLOW_ME, GHOSTY_PERMS, 100L, 1, validTarget());
+        assertDenied(AbilityRequestValidator.validate(request, session, CASTER_UUID), AbilityResultCode.RESELECT_TARGET);
+        session.setSelection(CASTER_UUID, 7, OTHER_UUID, 90L, 20);
+        assertDenied(AbilityRequestValidator.validate(request, session, CASTER_UUID), AbilityResultCode.RESELECT_TARGET);
+        session.setSelection(CASTER_UUID, 8, TARGET_UUID, 90L, 20);
+        assertDenied(AbilityRequestValidator.validate(request, session, CASTER_UUID), AbilityResultCode.RESELECT_TARGET);
+        session.setSelection(CASTER_UUID, 7, TARGET_UUID, 90L, 10);
+        assertDenied(AbilityRequestValidator.validate(request, session, CASTER_UUID), AbilityResultCode.RESELECT_TARGET);
+        session.setSelection(CASTER_UUID, 7, TARGET_UUID, 90L, 11);
+        assertTrue(AbilityRequestValidator.validate(request, session, CASTER_UUID).accepted());
     }
 
     @Test

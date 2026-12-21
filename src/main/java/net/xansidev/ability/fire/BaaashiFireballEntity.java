@@ -1,5 +1,6 @@
 package net.xansidev.ability.fire;
 
+import java.util.Comparator;
 import java.util.UUID;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
@@ -87,6 +88,23 @@ public class BaaashiFireballEntity extends AbstractFireballEntity {
         }
 
         this.ageTicks++;
+
+        // Raycasts can miss an entity when the segment begins inside its hitbox.
+        // Treat containment as a collision at the current position, before any forward hit.
+        Vec3d position = this.getPos();
+        LivingEntity overlapping = world.getEntitiesByClass(
+                        LivingEntity.class, this.getBoundingBox(),
+                        entity -> this.canHit(entity) && entity.getBoundingBox().contains(position))
+                .stream()
+                .min(Comparator.comparingInt((LivingEntity entity) ->
+                                BaaashiFireService.canAffectTarget(world, owner, entity) ? 0 : 1)
+                        .thenComparingDouble(entity -> entity.getBoundingBox().getCenter().squaredDistanceTo(position))
+                        .thenComparingInt(Entity::getId))
+                .orElse(null);
+        if (overlapping != null) {
+            this.onEntityHit(new EntityHitResult(overlapping, position));
+            return;
+        }
 
         HitResult hitResult = ProjectileUtil.getCollision(this, this::canHit);
         if (hitResult.getType() == HitResult.Type.BLOCK) {

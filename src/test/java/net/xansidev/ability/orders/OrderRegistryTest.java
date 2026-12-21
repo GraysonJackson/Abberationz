@@ -76,6 +76,19 @@ class OrderRegistryTest {
     }
 
     @Test
+    void attackGraceExpiresAfterContinuousNoProgressAndResetsOnApproach() {
+        OrderRecord attack = new OrderRecord(1L, CASTER_A, MOB_1, OVERWORLD, OrderKind.ATTACK, 10L, 500L, 0.0, VICTIM_A);
+
+        assertFalse(attack.attackApproachExpired(false, 10L, 100L));
+        assertFalse(attack.attackApproachExpired(false, 109L, 100L));
+        assertFalse(attack.attackApproachExpired(true, 110L, 100L));
+        assertFalse(attack.attackApproachExpired(false, 111L, 100L));
+        assertFalse(attack.attackApproachExpired(false, 210L, 100L));
+        assertTrue(attack.attackApproachExpired(false, 211L, 100L));
+        assertEquals(VICTIM_A, attack.capturedVictimUuid());
+    }
+
+    @Test
     void singleSlotCapReplacesAtomicallyAndPreservesExistingOrderWhenRejectedByOtherCaster() {
         OrderRegistry registry = new OrderRegistry();
 
@@ -284,6 +297,24 @@ class OrderRegistryTest {
         registry.recordDirectHitByCaster(CASTER_A, CASTER_A, 310L);
         registry.recordIncomingHitOnCaster(CASTER_A, CASTER_A, 310L);
         assertEquals(Optional.empty(), registry.resolveProtectThreat(CASTER_A, 310L, 200L));
+    }
+
+    @Test
+    void protectThreatImmediatelyFallsBackToOlderEligibleIncomingOrOutgoing() {
+        OrderRegistry registry = new OrderRegistry();
+        registry.recordIncomingHitOnCaster(CASTER_A, MOB_1, 100L);
+        registry.recordIncomingHitOnCaster(CASTER_A, MOB_2, 110L);
+        registry.recordDirectHitByCaster(CASTER_A, VICTIM_A, 115L);
+        registry.recordDirectHitByCaster(CASTER_A, VICTIM_B, 120L);
+
+        assertEquals(Optional.of(MOB_2), registry.resolveProtectThreat(CASTER_A, 121L, 200L));
+        assertEquals(Optional.of(MOB_1), registry.resolveProtectThreat(CASTER_A, 121L, 200L,
+                id -> !id.equals(MOB_2)));
+        assertEquals(Optional.of(VICTIM_B), registry.resolveProtectThreat(CASTER_A, 121L, 200L,
+                id -> id.equals(VICTIM_A) || id.equals(VICTIM_B)));
+        assertEquals(Optional.of(VICTIM_A), registry.resolveProtectThreat(CASTER_A, 121L, 200L,
+                id -> id.equals(VICTIM_A)));
+        assertEquals(Optional.empty(), registry.resolveProtectThreat(CASTER_A, 321L, 200L, id -> true));
     }
 
     @Test
