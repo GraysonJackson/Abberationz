@@ -1,0 +1,43 @@
+{
+  "configVersion": 1,
+  "enabled": true,
+  "roles": {
+    "tado": [],
+    "ghosty": [],
+    "baaashi": []
+  },
+  "mermaid": {
+    "allowRainActivation": false,
+    "dryOutTicks": 0,
+    "styles": {}
+  },
+  "orders": {
+    "cooldownTicks": 40,
+    "rangeBlocks": 6.0,
+    "moveAwayTimeoutTicks": 400,
+    "followDurationTicks": 1200,
+    "protectDurationTicks": 1200,
+    "attackTimeoutTicks": 1200,
+    "attackNoProgressGraceTicks": 100,
+    "attackVictimRadiusBlocks": 5.0,
+    "protectionRadiusBlocks": 6.0,
+    "maxActiveOrdersPerCaster": 1
+  },
+  "shriek": {
+    "cooldownTicks": 160,
+    "rangeBlocks": 10.0,
+    "damage": 8.0
+  },
+  "fireball": {
+    "cooldownTicks": 160,
+    "damage": 4.0,
+    "burnTicks": 80,
+    "lifetimeTicks": 100
+  },
+  "ignitionBurst": {
+    "cooldownTicks": 200,
+    "radiusBlocks": 4.0,
+    "burnTicks": 80,
+    "damage": 0.0
+  }
+}

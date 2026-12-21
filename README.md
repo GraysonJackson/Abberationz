@@ -1,68 +1,123 @@
 # Abberationz
 
-A Fabric mod for scripted roleplay characters with their own abilities and items.
+Abberationz is a Fabric mod for Minecraft roleplay servers. It gives specific characters their own powers, including animal charms, mermaid transformations, mob and player orders, and fire abilities. Other players can play normally, interact with these characters, and use Fairy Wings.
 
-## Setup
+## Requirements
 
-Use Minecraft 1.21.1, Java 21, and Fabric Loader 0.20.1. Install the same mod and dependency versions on the server and clients.
+Use Minecraft **1.21.1**, Fabric Loader **0.20.1** and Java **21** for the game. The same Abberationz JAR and dependency versions must be installed on the dedicated server and every connecting client.
 
-- Fabric API 0.116.18+1.21.1
-- Icarus 4.8.1 and Sparkweave 0.510.0
-- Common Networking 1.0.21 and Resourceful Config 3.0.11
-- Trinkets 3.10.0 and Cardinal Components Base and Entity 6.1.1
-- Mermod 3.3.2 and Architectury API 13.0.12
+| Required Fabric mod | Version |
+| --- | --- |
+| Fabric API | 0.116.18+1.21.1 |
+| Icarus | 4.8.1 |
+| Sparkweave | 0.510.0 |
+| Common Networking | 1.0.21-1.21.1 |
+| Resourceful Config | 3.0.11 |
+| Trinkets | 3.10.0 |
+| Cardinal Components API (Base) | 6.1.1 |
+| Cardinal Components API (Entity) | 6.1.1 |
+| Mermod | 3.3.2 |
+| Architectury API | 13.0.12 |
 
-## Character abilities
+Use the Fabric 1.21.1 versions of all ten dependencies. Mermod includes Forge Config API Port 21.1.3, and Sparkweave includes its RenderDoc loader and appdirs dependencies.
 
-| Character | Ability | Default controls |
-| --- | --- | --- |
-| Poe | Attracts nearby animals with empty hands and can double jump | Space again in the air |
-| Haunts | Gives animals orders | G, then 1–3 |
-| K0so | Zombies ignore him until provoked, raw food diet and custom hearts | Automatic |
-| Tado | Mermaid transformation | Enter water |
-| Ghosty | Mermaid transformation, orders and a sonic shriek | Enter water, G then 1–5, J |
-| Baaashi | Fireball and proximity ignition | R and B |
+## Installation
 
-Ghosty's orders are Move Away, Follow, Protect, Attack and Release. Aim at the creature or player before opening the menu. Release is available while an order is active, even if the target is out of view. The Haunts menu supports the first three orders on animals. Keys can be changed in Options > Controls.
+1. Install Fabric Loader 0.20.1 for Minecraft 1.21.1 on the server and each player's game instance. Select Java 21.
+2. Obtain Abberationz's remapped runtime JAR, `abberationz-1.4.0.jar`, and the dependency JARs listed above. If building from source, the runtime JAR is in `build/libs/`. The file ending in `-sources.jar` is for reading the source code, so leave it out of your mods folder.
+3. With the server stopped, copy the runtime JAR and all ten dependency JARs into its `mods/` folder. Copy the same files into the `mods/` folder of each player's Fabric instance. Replace any older Abberationz JAR when upgrading.
+4. Start the server once to generate its configuration. Assign the character roles as described below, restart the server, then join from the matching client instance.
 
-By default, Baaashi's fireball deals four health points of impact damage, the ignition burst reaches four blocks within line of sight, and both ignite targets for four seconds. They have separate cooldowns and leave terrain intact.
+## Assigning character roles
 
-Fairy Wings can be equipped in the Trinkets cape slot. The item ID is `abberationz:fairy_wings`.
+Abberationz creates `config/abberationz.json` in the server directory. The server owner can edit this file while the server is stopped or copy [the example configuration](abberationz.example.json) into that location.
 
-## Server configuration
-
-The server creates `config/abberationz.json` on its first start. Add the Minecraft account UUIDs for Tado, Ghosty and Baaashi in their respective role arrays. An empty role list grants no new abilities.
+Tado, Ghosty and Baaashi are assigned using Minecraft account UUIDs. Replace the placeholders below with the players' actual hyphenated account UUIDs. Use an empty array for any role you do not want to assign.
 
 ```json
 {
   "configVersion": 1,
   "enabled": true,
   "roles": {
-    "tado": [],
-    "ghosty": [],
-    "baaashi": []
+    "tado": ["<TADO_UUID>"],
+    "ghosty": ["<GHOSTY_UUID>"],
+    "baaashi": ["<BAAASHI_UUID>"]
   }
 }
 ```
 
-The generated configuration also contains cooldowns, ranges, damage, mermaid styles and order durations. Set `enabled` to false to disable the new role abilities. Unknown mermaid tail names use the default tail. Other malformed configuration fields disable the new abilities on startup. Poe, Haunts and K0so retain their original username-based abilities.
+Use the UUIDs recognized by your server, rather than player display names. The example file contains empty role arrays and the default settings for cooldowns, durations, damage and ranges. Mermaid styles can be set per UUID in `mermaid.styles`; the available tail names are `default`, `ariel`, `h2o` and `siren`. Unknown tail names fall back to the default.
 
-Ghosty's menu holds a selection for up to ten seconds. Aim and reopen G if the target moves out of reach or the selection expires. An Attack order ends if it makes no progress for `orders.attackNoProgressGraceTicks` (100 ticks by default).
+Poe (`PoeBeauPng`), K0so (`K0so`) and Haunts (`HauntsTheRabbit`) use their original Minecraft usernames. Their abilities remain available when the configurable role system is disabled. Set `enabled` to false to disable Tado, Ghosty and Baaashi's abilities; malformed configuration also disables those abilities on startup.
 
-The server commands `/abberationz status` and `/abberationz release <player>` require operator permissions.
+An ordinary player receives no character-specific powers or order menu and retains normal movement and combat unless affected by a valid ability. Fairy Wings are available to all players. Equipping a Mermod Sea Necklace does not grant the Mermaid role.
 
-## Building
+## Abilities and controls
 
-Use JDK 25 for the Gradle 9.8.2 build. The mod itself targets Java 21.
+The controls below are the defaults. The G, J, R and B bindings can be changed in **Options > Controls**.
+
+| Character or item | How to use | What it does |
+| --- | --- | --- |
+| Poe — Double Jump | Jump, release Space in the air, then press Space again | One extra upward boost per jump. A confirmed double jump reduces the fall damage caused by that boost. Ordinary falls and combat still deal damage. Swimming, climbing, riding and flight have their normal restrictions. |
+| Poe — Animal Lure | Walk near animals | Animals with a temptation goal follow Poe from up to 15 blocks away, even with empty hands. |
+| K0so — Raw Food | Eat permitted raw meat, fish or other foods in the [allowed food list](src/main/generated/data/abberationz/tags/item/allowed_raw_foods.json) | Permitted foods add four extra food points (two hunger icons) and extra saturation. Other food and placed cake are blocked. K0so also has custom health hearts. |
+| K0so — Zombie Neutrality | Automatic | Zombies normally ignore K0so until he attacks them. |
+| Haunts — Animal Commands | Aim at an animal within 20 blocks and press G, then 1–3 | Move Away, Follow or Protect. Move Away sends the animal 15–20 blocks from Haunts with a 20-second limit; Follow and Protect last up to 60 seconds. Orders cost a small amount of hunger. |
+| Fairy Wings | Equip in the Trinkets cape slot, then press Space while falling to glide | A custom set of Icarus wings available to any player. Find them in the creative Tools tab or have an operator give you `abberationz:fairy_wings`. Steer using normal flight controls. |
+| Tado and Ghosty — Mermaid | Enter water | Transform into a mermaid and gain water breathing, night vision, faster swimming and underwater mining. Shallow water and bubble columns count; rain is disabled by default. The transformation ends on dry land by default, with no necklace required. Effects may linger until their normal duration expires. |
+| Ghosty — Orders | Aim at a living mob or player within six blocks, press G and select 1–5 | Command movement or combat using the menu below. There is one active order by default, and new orders share a two-second cooldown. |
+| Ghosty — Shriek | Aim and press J | A Warden-style sonic beam reaches ten blocks, penetrates walls and hits the nearest eligible target in its path. Deals eight HP (four hearts) on Normal difficulty, five HP on Easy, and bypasses armor. Eight-second cooldown on hit or miss. |
+| Baaashi — Fireball | Aim and press R | Launches a projectile that deals four HP (two hearts) on a successful eligible impact and ignites the target for four seconds. Lasts up to five seconds in flight, stops at a wall or first entity impact, and leaves terrain intact. Eight-second cooldown. |
+| Baaashi — Ignition Burst | Press B | Ignites eligible targets within four blocks and line of sight for four seconds. No direct impact damage or added knockback by default. Ten-second cooldown, independent of the fireball. |
+
+Fire abilities leave terrain intact and do not start block fires. Fire-immune or wet targets cannot be ignited, and a longer existing burn is preserved.
+
+### Ghosty's G menu
+
+| Key | Order | Result |
+| --- | --- | --- |
+| 1 | Move Away | Sends the commanded target 15–20 blocks away from Ghosty, up to 20 seconds. |
+| 2 | Follow Me | Makes the target follow Ghosty for up to 60 seconds. |
+| 3 | Protect Me | Makes the target follow and defend Ghosty against a recent eligible attacker or combat target for up to 60 seconds. |
+| 4 | Attack | Makes the commanded target attack the nearest eligible opponent within five blocks of Ghosty when the order is issued, for up to 60 seconds. The opponent stays selected until it becomes invalid; an unreachable opponent ends the order after five seconds without progress. |
+| 5 | Release | Ends the active order immediately. |
+
+Open G while looking at the intended target with a clear line of sight. Selections expire after ten seconds. Aim again and reopen the menu if the target moves out of range or the selection expires. Release works during cooldown and even when looking away from the commanded target.
+
+A compelled player retains camera, chat and inventory controls while their movement or attacks are directed. Compelled attacks use the player's held weapon, including bows and crossbows, with normal ammunition and durability requirements. Ghosty and applicable protected allies cannot be hit by those compelled projectiles. Nearby eligible hostile mobs within six blocks of Ghosty avoid targeting them while an order is active, unless Ghosty attacks them directly.
+
+Player Attack orders require server PvP to be enabled. Directed damage from Ghosty's orders, shriek and Baaashi's fire moves respects server PvP and team friendly-fire rules. Server operators can check role and order state with `/abberationz status [player]` and release an order with `/abberationz release <player>`.
+
+## Group playtest
+
+Test with matching clients in a disposable server world before using a live world.
+
+- Poe should test a real second jump, a safe landing, normal fall damage and animal lure. K0so and Haunts should test their food, zombie and animal abilities.
+- Tado and Ghosty should enter water and compare swimming, tails and dry-land appearance from another player's view. Ghosty should test each G order, the shriek and releasing a compelled player. Have a third player check that a compelled ranged attack hits its intended target while Ghosty remains unharmed.
+- Baaashi should test both R and B on nearby eligible targets, with a wall and a protected teammate. Have an ordinary player test Fairy Wings and confirm their normal controls.
+
+Report unexpected behavior with the character, ability/key, positions or setup, what happened, what you expected, and a screenshot or relevant client/server log if available. Include the JAR version or hash and the modpack used.
+
+The repaired release passed essential local multiplayer regression checks. Physical controls, sound and observer visuals still benefit from hands-on playtesting. Compatibility with the actual server/client modpack, claims and region protection, and upgrading a legacy world remain unverified until the server's staging inputs are available.
+
+## Build from source
+
+Use JDK 25 and the included Gradle 9.8.2 wrapper. The runtime mod targets Java 21.
+
+Windows:
 
 ```powershell
-.\gradlew.bat clean build test
+.\gradlew.bat clean build
 ```
 
-On Linux or macOS, run `./gradlew clean build test`. The installable JAR is `build/libs/abberationz-1.4.0.jar`.
+Linux/macOS:
 
-Keep character-specific code named around the character and its purpose, such as `K0soHeartMixin.java`. Keep comments short and explain anything that is difficult to follow.
+```sh
+./gradlew clean build
+```
 
-## License
+The installable remapped JAR is `build/libs/abberationz-1.4.0.jar`.
 
-This project is available under [CC0 1.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies and their respective licenses.
+## License and credits
+
+Abberationz is available under [CC0 1.0](LICENSE). The original mod is by Xansidev. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies, upstream sources and applicable licenses.

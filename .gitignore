@@ -32,6 +32,30 @@ bin/
 
 run/
 
+# Local Minecraft profiles and release artifacts
+/config/
+/mods/
+/logs/
+/screenshots/
+/footage/
+/world/
+/world_nether/
+/world_the_end/
+/server.properties
+/eula.txt
+/options.txt
+/ops.json
+/whitelist.json
+/usercache.json
+/banned-players.json
+/banned-ips.json
+/*.jar
+/*.log
+/*.mkv
+/*.mp4
+/Abberationz_*.md
+/Abberationz_*.zip
+
 # java
 
 hs_err_*.log
