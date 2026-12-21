@@ -27,6 +27,7 @@ import net.xansidev.ability.net.AbilityResultPayload;
 import net.xansidev.ability.net.CapabilitySnapshotPayload;
 import net.xansidev.ability.orders.GhostyOrderStatusPayload;
 import net.xansidev.ability.orders.client.ClientGhostyOrderState;
+import net.xansidev.ability.orders.client.GhostyOrderScreen;
 import net.xansidev.ability.shriek.ShriekBeamPayload;
 import net.xansidev.ability.shriek.client.ShriekClientHandler;
 
@@ -58,6 +59,10 @@ public final class AbilityClientNetworking {
                             payload.ordersRangeBlocks()
                     );
                     ClientAbilityState.setSnapshot(snapshot);
+                    if (!ClientAbilityState.hasPermission(AbilityPermission.GHOSTY_ORDERS)
+                            && context.client().currentScreen instanceof GhostyOrderScreen screen) {
+                        screen.close();
+                    }
                     Abberationz.LOGGER.info(
                             "Received Abberationz Phase 1 capabilities: protocol={}, configValid={}, permissions=[{}]",
                             snapshot.protocolVersion(),

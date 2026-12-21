@@ -125,22 +125,31 @@ public final class MermaidServerService {
 
     private static void tickServer(MinecraftServer server) {
         AbberationzConfig config = AbilityServerService.configHolder().get();
-        boolean allowRain = config.mermaid().allowRainActivation();
-
         for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-            UUID uuid = player.getUuid();
-            MermaidPlayerState prev = STATES.getOrDefault(uuid, MermaidPlayerState.INACTIVE);
-            MermaidPlayerState next = computeStep(player, prev, config);
-            if (!next.equals(prev)) {
-                STATES.put(uuid, next);
-                if (hasVisibleChange(prev, next)) {
-                    logTransition(player, next, allowRain);
-                    syncToSelfAndTracking(player, next);
-                }
+            updateState(player, config);
+        }
+    }
+
+    public static void refreshRole(ServerPlayerEntity player) {
+        updateState(player, AbilityServerService.configHolder().get());
+    }
+
+    private static void updateState(ServerPlayerEntity player, AbberationzConfig config) {
+        UUID uuid = player.getUuid();
+        MermaidPlayerState prev = stateFor(uuid);
+        MermaidPlayerState next = computeStep(player, prev, config);
+        if (!next.equals(prev)) {
+            STATES.put(uuid, next);
+            if (prev.entitled() && !next.entitled()) {
+                MermaidMermodBridge.clearAquaticEffects(player);
             }
-            if (next.entitled() && next.wet()) {
-                MermaidMermodBridge.applyAquaticEffects(player);
+            if (hasVisibleChange(prev, next)) {
+                logTransition(player, next, config.mermaid().allowRainActivation());
+                syncToSelfAndTracking(player, next);
             }
+        }
+        if (next.entitled() && next.wet()) {
+            MermaidMermodBridge.applyAquaticEffects(player);
         }
     }
 

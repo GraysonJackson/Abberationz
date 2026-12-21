@@ -1,7 +1,9 @@
 package net.xansidev.ability.config;
 
 import java.nio.file.Path;
+import java.io.IOException;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import net.xansidev.ability.config.AbberationzConfigLoader.LoadResult;
@@ -19,6 +21,10 @@ public final class ConfigHolder {
 
     public AbberationzConfig get() {
         return current.get();
+    }
+
+    public void updateRole(Path path, String role, UUID player, boolean add) throws IOException {
+        current.set(AbberationzConfigLoader.updateRole(path, get(), role, player, add));
     }
 
     public LoadResult loadInitial(Path path, Consumer<String> infoLog, Consumer<String> warnLog) {

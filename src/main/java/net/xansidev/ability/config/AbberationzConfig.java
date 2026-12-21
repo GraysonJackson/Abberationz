@@ -100,6 +100,15 @@ public record AbberationzConfig(
             return new RoleBindings(Set.of(), Set.of(), Set.of());
         }
 
+        public Set<UUID> members(String role) {
+            return switch (role) {
+                case "tado" -> tado;
+                case "ghosty" -> ghosty;
+                case "baaashi" -> baaashi;
+                default -> throw new IllegalArgumentException("Unknown role " + role);
+            };
+        }
+
         public Set<AbilityPermission> permissionsFor(UUID playerUuid) {
             if (playerUuid == null) {
                 return Set.of();

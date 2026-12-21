@@ -73,10 +73,7 @@ public final class AbilityServerService {
         initialized = true;
 
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
-            Path configPath = FabricLoader.getInstance()
-                    .getConfigDir()
-                    .resolve(AbberationzConfigLoader.DEFAULT_FILE_NAME);
-            CONFIG.loadInitial(configPath, Abberationz.LOGGER::info, Abberationz.LOGGER::warn);
+            CONFIG.loadInitial(configPath(), Abberationz.LOGGER::info, Abberationz.LOGGER::warn);
             SESSION.clearAll();
 
             AbberationzConfig config = CONFIG.get();
@@ -123,6 +120,7 @@ public final class AbilityServerService {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(CommandManager.literal("abberationz")
                         .requires(source -> source.hasPermissionLevel(2))
+                        .then(RoleCommands.create())
                         .then(CommandManager.literal("status")
                                 .executes(ctx -> executeStatus(ctx.getSource(), ctx.getSource().getPlayer()))
                                 .then(CommandManager.argument("player", EntityArgumentType.player())
@@ -134,6 +132,25 @@ public final class AbilityServerService {
                                         .executes(ctx -> executeRelease(
                                                 ctx.getSource(),
                                                 EntityArgumentType.getPlayer(ctx, "player")))))));
+    }
+
+    static Path configPath() {
+        return FabricLoader.getInstance().getConfigDir().resolve(AbberationzConfigLoader.DEFAULT_FILE_NAME);
+    }
+
+    static void refreshRolePermissions(ServerPlayerEntity player, Set<AbilityPermission> previous) {
+        Set<AbilityPermission> current = CONFIG.get().permissionsFor(player.getUuid());
+        if (previous.contains(AbilityPermission.GHOSTY_ORDERS) && !current.contains(AbilityPermission.GHOSTY_ORDERS)) {
+            SESSION.clearSelection(player.getUuid());
+            GhostyOrderManager.releaseForCaster(player);
+        }
+        if (previous.contains(AbilityPermission.BAAASHI_FIRE) && !current.contains(AbilityPermission.BAAASHI_FIRE)) {
+            BaaashiFireService.discardForCaster(player);
+        }
+        if (previous.contains(AbilityPermission.MERMAID) != current.contains(AbilityPermission.MERMAID)) {
+            MermaidServerService.refreshRole(player);
+        }
+        sendCapabilitySnapshot(player);
     }
 
     private static void sendCapabilitySnapshot(ServerPlayerEntity player) {

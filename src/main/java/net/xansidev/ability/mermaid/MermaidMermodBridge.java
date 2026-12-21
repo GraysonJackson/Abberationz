@@ -5,6 +5,7 @@ import io.github.thatpreston.mermod.item.modifier.NecklaceModifier;
 import io.github.thatpreston.mermod.item.modifier.NecklaceModifiers;
 import io.github.thatpreston.mermod.registry.RegistryHandler;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -15,6 +16,8 @@ import net.minecraft.component.ComponentType;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.DyedColorComponent;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -95,6 +98,19 @@ public final class MermaidMermodBridge {
             return;
         }
         Mermod.addEffects(player);
+    }
+
+    public static void clearAquaticEffects(ServerPlayerEntity player) {
+        // Mermod applies 250-tick, level-one ambient effects without particles or icons.
+        // Leave unrelated potion effects (including longer or stronger ones) alone.
+        for (var effect : List.of(StatusEffects.WATER_BREATHING, StatusEffects.NIGHT_VISION)) {
+            StatusEffectInstance active = player.getStatusEffect(effect);
+            if (active != null && active.getAmplifier() == 0 && active.getDuration() <= 250
+                    && active.getDuration() > 0 && active.isAmbient()
+                    && !active.shouldShowParticles() && !active.shouldShowIcon()) {
+                player.removeStatusEffect(effect);
+            }
+        }
     }
 
     private static ItemStack getOrCreateSyntheticNecklace(MermaidStyleConfig style) {

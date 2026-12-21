@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import java.io.EOFException;
@@ -13,6 +14,7 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -47,6 +49,7 @@ public final class AbberationzConfigLoader {
 
     private static final Gson GSON = new GsonBuilder()
         .setPrettyPrinting()
+        .serializeNulls()
         .disableHtmlEscaping()
         .create();
 
@@ -143,6 +146,64 @@ public final class AbberationzConfigLoader {
             ignitionBurst
         );
         return new LoadResult(config, true, false, List.of());
+    }
+
+    public static AbberationzConfig readMatchingConfig(Path path, AbberationzConfig current) throws IOException {
+        return validateMatchingConfig(Files.readString(path, StandardCharsets.UTF_8), current);
+    }
+
+    private static AbberationzConfig validateMatchingConfig(String json, AbberationzConfig current) throws IOException {
+        LoadResult result = parseAndValidate(json);
+        if (!result.valid()) {
+            throw new IOException("Invalid config/abberationz.json: " + String.join("; ", result.errors())
+                    + ". Repair the file and restart the server.");
+        }
+        if (!result.config().equals(current)) {
+            throw new IOException("Config changed on disk. Restart the server before changing roles.");
+        }
+        return result.config();
+    }
+
+    static AbberationzConfig updateRole(Path path, AbberationzConfig current, String role, UUID uuid, boolean add)
+            throws IOException {
+        String json = Files.readString(path, StandardCharsets.UTF_8);
+        validateMatchingConfig(json, current);
+        Set<UUID> members = new LinkedHashSet<>(current.roles().members(role));
+        if (!(add ? members.add(uuid) : members.remove(uuid))) {
+            throw new IOException(add ? "Player already has role " + role + "."
+                    : "Player does not have role " + role + ".");
+        }
+
+        // Replace only the selected role array, preserving all other JSON settings.
+        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+        JsonObject roles = root.getAsJsonObject("roles");
+        if (roles == null) {
+            roles = new JsonObject();
+            root.add("roles", roles);
+        }
+        roles.add(role, uuidArray(members));
+        String updated = GSON.toJson(root) + System.lineSeparator();
+        LoadResult result = parseAndValidate(updated);
+        if (!result.valid()) {
+            throw new IOException("Could not validate updated config: " + String.join("; ", result.errors()));
+        }
+
+        try {
+            Path temporary = Files.createTempFile(path.toAbsolutePath().getParent(), "abberationz-", ".tmp");
+            try {
+                Files.writeString(temporary, updated, StandardCharsets.UTF_8);
+                if (!Files.readString(path, StandardCharsets.UTF_8).equals(json)) {
+                    throw new IOException("Config changed while saving. Restart the server before changing roles.");
+                }
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+        } catch (IOException e) {
+            throw new IOException("Failed to save config/abberationz.json. Check that the file is writable. "
+                    + e.getMessage(), e);
+        }
+        return result.config();
     }
 
     public static String toJson(AbberationzConfig config) {

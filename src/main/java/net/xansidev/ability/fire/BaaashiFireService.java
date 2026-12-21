@@ -72,6 +72,16 @@ public final class BaaashiFireService {
         });
     }
 
+    public static void discardForCaster(ServerPlayerEntity caster) {
+        ACTIVE_FIREBALLS.removeIf(fireball -> {
+            if (fireball.getOwner() != caster) {
+                return false;
+            }
+            fireball.discard();
+            return true;
+        });
+    }
+
     public static AbilityResultCode performFireball(
             ServerPlayerEntity caster,
             AbberationzConfig config

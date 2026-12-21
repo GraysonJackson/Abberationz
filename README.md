@@ -2,6 +2,22 @@
 
 Abberationz is a Fabric mod for Minecraft roleplay servers. It gives specific characters their own powers, including animal charms, mermaid transformations, mob and player orders, and fire abilities. Other players can play normally, interact with these characters, and use Fairy Wings.
 
+## First-time setup
+
+1. Set up Minecraft 1.21.1, Fabric Loader 0.20.1 and Java 21 on the server and each player's game instance.
+2. Extract the playtest kit on your computer. Run `py -3 download-dependencies.py` on Windows or `python3 download-dependencies.py` on Linux/macOS (Python 3.8+). The kit includes exact manual download links if Python is unavailable.
+3. Upload all eleven JARs from the kit's `mods/` folder to the stopped Fabric server's `mods/` directory. Install the same JARs in each client's Fabric instance. Replace conflicting older versions before starting.
+4. Start the server and have each role player join. From the server console, run the commands below, replacing the example names with their actual Minecraft usernames.
+
+```text
+abberationz role add tado TadoPlayer
+abberationz role add ghosty GhostyPlayer
+abberationz role add baaashi BaaashiPlayer
+abberationz role list
+```
+
+Roles take effect immediately and are saved across restarts. Operators with permission level 2 or higher can use the same commands in chat with a leading `/`. Use Tab to complete roles and connected usernames.
+
 ## Requirements
 
 Use Minecraft **1.21.1**, Fabric Loader **0.20.1** and Java **21** for the game. The same Abberationz JAR and dependency versions must be installed on the dedicated server and every connecting client.
@@ -21,16 +37,22 @@ Use Minecraft **1.21.1**, Fabric Loader **0.20.1** and Java **21** for the game.
 
 Use the Fabric 1.21.1 versions of all ten dependencies. Mermod includes Forge Config API Port 21.1.3, and Sparkweave includes its RenderDoc loader and appdirs dependencies.
 
-## Installation
+## Installing from source or upgrading
 
 1. Install Fabric Loader 0.20.1 for Minecraft 1.21.1 on the server and each player's game instance. Select Java 21.
 2. Obtain Abberationz's remapped runtime JAR, `abberationz-1.4.0.jar`, and the dependency JARs listed above. If building from source, the runtime JAR is in `build/libs/`. The file ending in `-sources.jar` is for reading the source code, so leave it out of your mods folder.
 3. With the server stopped, copy the runtime JAR and all ten dependency JARs into its `mods/` folder. Copy the same files into the `mods/` folder of each player's Fabric instance. Replace any older Abberationz JAR when upgrading.
-4. Start the server once to generate its configuration. Assign the character roles as described below, restart the server, then join from the matching client instance.
+4. Start the server and assign roles as described above. Back up the world and keep your existing server configuration when upgrading.
 
 ## Assigning character roles
 
-Abberationz creates `config/abberationz.json` in the server directory. The server owner can edit this file while the server is stopped or copy [the example configuration](abberationz.example.json) into that location.
+To remove a role, have the player join and run `abberationz role remove ghosty GhostyPlayer` (or use `tado`/`baaashi`). Run `abberationz role list` to see current assignments, including offline UUIDs. Removing Ghosty releases their active orders; removing the last Mermaid role ends the transformation and its associated effects.
+
+The commands save the connected player's account UUID in `config/abberationz.json`. They preserve existing settings and role bindings. If the configuration is invalid or changed on disk, correct it and restart the server before running role commands.
+
+### Manual UUID configuration
+
+As a fallback, edit `config/abberationz.json` while the server is stopped, or copy [the example configuration](abberationz.example.json) into that location for a fresh installation.
 
 Tado, Ghosty and Baaashi are assigned using Minecraft account UUIDs. Replace the placeholders below with the players' actual hyphenated account UUIDs. Use an empty array for any role you do not want to assign.
 
