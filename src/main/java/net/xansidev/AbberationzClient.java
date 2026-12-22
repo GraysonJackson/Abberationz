@@ -1,6 +1,8 @@
 package net.xansidev;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
@@ -21,6 +23,7 @@ import net.xansidev.ability.client.AbilityClientNetworking;
 import net.xansidev.ability.client.ClientAbilityState;
 import net.xansidev.ability.compulsion.client.CompulsionHudOverlay;
 import net.xansidev.ability.fire.client.BaaashiFireClientHandler;
+import net.xansidev.ability.mermaid.client.MermaidStyleScreen;
 import net.xansidev.ability.orders.client.ClientGhostyOrderState;
 import net.xansidev.ability.orders.OrderTargeting;
 import net.xansidev.ability.orders.client.GhostyOrderScreen;
@@ -33,6 +36,7 @@ import org.lwjgl.glfw.GLFW;
 
 public class AbberationzClient implements ClientModInitializer {
     private static KeyBinding charmKey;
+    private static KeyBinding mermaidStyleKey;
 
     @Override
     public void onInitializeClient() {
@@ -51,7 +55,26 @@ public class AbberationzClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_G,
                 "key.categories.abberationz"));
 
+        // Mermaid appearance key: default K (free in ARPMP staging pack), rebindable in Options > Controls
+        mermaidStyleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.abberationz.mermaid_style",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_K,
+                "key.categories.abberationz"));
+
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommandManager.literal("mermaidstyle")
+                        .executes(ctx -> {
+                            MinecraftClient client = ctx.getSource().getClient();
+                            client.execute(() -> MermaidStyleScreen.openIfAllowed(client));
+                            return 1;
+                        })));
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (mermaidStyleKey.wasPressed()) {
+                if (client.player == null || client.currentScreen != null) continue;
+                MermaidStyleScreen.openIfAllowed(client);
+            }
             while (charmKey.wasPressed()) {
                 if (client.player == null || client.currentScreen != null) continue;
 

@@ -1,5 +1,9 @@
 package net.xansidev.ability.mermaid;
 
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
@@ -10,6 +14,7 @@ import net.fabricmc.fabric.api.networking.v1.EntityTrackingEvents;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.server.MinecraftServer;
@@ -18,11 +23,16 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.xansidev.Abberationz;
 import net.xansidev.ability.AbilityPermission;
+import net.xansidev.ability.AbilityProtocol;
 import net.xansidev.ability.config.AbberationzConfig;
 import net.xansidev.ability.server.AbilityServerService;
 
 public final class MermaidServerService {
+    public static final int STYLE_RATE_LIMIT_TICKS = 20;
+
     private static final ConcurrentHashMap<UUID, MermaidPlayerState> STATES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<UUID, Integer> LAST_STYLE_MUTATION_TICK = new ConcurrentHashMap<>();
+    private static final MermaidStylePreferenceStore PREFERENCE_STORE = new MermaidStylePreferenceStore();
     private static boolean initialized;
 
     private MermaidServerService() {
@@ -34,8 +44,14 @@ public final class MermaidServerService {
         }
         initialized = true;
 
+        ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+            PREFERENCE_STORE.load(preferencesPath(), Abberationz.LOGGER::info, Abberationz.LOGGER::warn);
+            LAST_STYLE_MUTATION_TICK.clear();
+        });
+
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             STATES.clear();
+            LAST_STYLE_MUTATION_TICK.clear();
             MermaidMermodBridge.clearCache();
         });
 
@@ -43,10 +59,14 @@ public final class MermaidServerService {
             ServerPlayerEntity player = handler.getPlayer();
             AbberationzConfig config = AbilityServerService.configHolder().get();
             UUID uuid = player.getUuid();
-            boolean entitled = isPlayerEntitled(config, uuid);
-            MermaidStyleConfig style = config.mermaid().styleFor(uuid);
-            MermaidPlayerState state = MermaidStateLogic.resetDry(entitled, style);
+            boolean waterOrBubble = isWaterOrBubbleContact(player);
+            MermaidPlayerState state = computeStep(player, MermaidPlayerState.INACTIVE, config, waterOrBubble);
             STATES.put(uuid, state);
+            if (state.entitled() && state.wet()) {
+                MermaidMermodBridge.applyAquaticEffects(player);
+            }
+            MermaidMermodBridge.applyWaterSpeedBoost(
+                    player, state.entitled(), config.mermaid().waterSpeedBoost(), waterOrBubble);
             logTransition(player, state, config.mermaid().allowRainActivation());
             syncToSelfAndTracking(player, state);
         });
@@ -61,8 +81,14 @@ public final class MermaidServerService {
             AbberationzConfig config = AbilityServerService.configHolder().get();
             UUID uuid = player.getUuid();
             MermaidPlayerState prev = STATES.getOrDefault(uuid, MermaidPlayerState.INACTIVE);
-            MermaidPlayerState next = computeStep(player, prev, config);
+            boolean waterOrBubble = isWaterOrBubbleContact(player);
+            MermaidPlayerState next = computeStep(player, prev, config, waterOrBubble);
             STATES.put(uuid, next);
+            if (next.entitled() && next.wet()) {
+                MermaidMermodBridge.applyAquaticEffects(player);
+            }
+            MermaidMermodBridge.applyWaterSpeedBoost(
+                    player, next.entitled(), config.mermaid().waterSpeedBoost(), waterOrBubble);
             if (hasVisibleChange(prev, next)) {
                 logTransition(player, next, config.mermaid().allowRainActivation());
             }
@@ -73,17 +99,39 @@ public final class MermaidServerService {
             AbberationzConfig config = AbilityServerService.configHolder().get();
             UUID uuid = newPlayer.getUuid();
             boolean entitled = isPlayerEntitled(config, uuid);
-            MermaidStyleConfig style = config.mermaid().styleFor(uuid);
+            MermaidStyleConfig style = effectiveStyleFor(config, uuid);
             MermaidPlayerState next = MermaidStateLogic.resetDry(entitled, style);
             STATES.put(uuid, next);
             logTransition(newPlayer, next, config.mermaid().allowRainActivation());
             syncToSelfAndTracking(newPlayer, next);
         });
 
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-                STATES.remove(handler.getPlayer().getUuid()));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            UUID uuid = handler.getPlayer().getUuid();
+            STATES.remove(uuid);
+            LAST_STYLE_MUTATION_TICK.remove(uuid);
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(MermaidStyleRequestPayload.ID, (payload, context) -> {
+            MinecraftServer server = context.server();
+            UUID playerUuid = context.player().getUuid();
+            server.execute(() -> handleStyleRequest(server, playerUuid, payload));
+        });
 
         ServerTickEvents.END_SERVER_TICK.register(MermaidServerService::tickServer);
+    }
+
+    static Path preferencesPath() {
+        return FabricLoader.getInstance().getConfigDir().resolve(MermaidStylePreferenceStore.DEFAULT_FILE_NAME);
+    }
+
+    public static MermaidStyleConfig effectiveStyleFor(AbberationzConfig config, UUID uuid) {
+        MermaidStyleConfig adminBase = config == null ? MermaidStyleConfig.DEFAULT : config.mermaid().styleFor(uuid);
+        return MermaidStylePreference.resolveEffective(adminBase, PREFERENCE_STORE.preferenceFor(uuid).orElse(null));
+    }
+
+    public static boolean hasCustomPreference(UUID uuid) {
+        return PREFERENCE_STORE.preferenceFor(uuid).isPresent();
     }
 
     public static MermaidPlayerState stateFor(UUID uuid) {
@@ -134,10 +182,172 @@ public final class MermaidServerService {
         updateState(player, AbilityServerService.configHolder().get());
     }
 
-    private static void updateState(ServerPlayerEntity player, AbberationzConfig config) {
+    private static void refreshStylePreserveTiming(ServerPlayerEntity player, AbberationzConfig config) {
         UUID uuid = player.getUuid();
         MermaidPlayerState prev = stateFor(uuid);
-        MermaidPlayerState next = computeStep(player, prev, config);
+        MermaidStyleConfig style = effectiveStyleFor(config, uuid);
+        boolean entitled = isPlayerEntitled(config, uuid);
+        MermaidPlayerState next = entitled
+                ? new MermaidPlayerState(true, prev.entitled() && prev.wet(), prev.entitled() ? prev.dryTicksRemaining() : 0, style)
+                : MermaidPlayerState.INACTIVE;
+        STATES.put(uuid, next);
+        logTransition(player, next, config.mermaid().allowRainActivation());
+        syncToSelfAndTracking(player, next);
+    }
+
+    private static void handleStyleRequest(
+            MinecraftServer server,
+            UUID playerUuid,
+            MermaidStyleRequestPayload payload
+    ) {
+        ServerPlayerEntity player = server.getPlayerManager().getPlayer(playerUuid);
+        if (player == null || payload == null) {
+            return;
+        }
+        AbberationzConfig config = AbilityServerService.configHolder().get();
+        MermaidStyleConfig currentEffective = effectiveStyleFor(config, playerUuid);
+        boolean hasCustom = PREFERENCE_STORE.preferenceFor(playerUuid).isPresent();
+
+        if (payload.protocolVersion() != AbilityProtocol.PROTOCOL_VERSION) {
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.PROTOCOL_MISMATCH, currentEffective, hasCustom);
+            return;
+        }
+        if (!config.enabled()) {
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.CONFIG_INVALID, currentEffective, hasCustom);
+            return;
+        }
+        if (!isPlayerEntitled(config, playerUuid)) {
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.MISSING_PERMISSION, currentEffective, hasCustom);
+            return;
+        }
+        if (!PREFERENCE_STORE.isLoadedValid()) {
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.SAVE_FAILED, currentEffective, hasCustom);
+            return;
+        }
+        if (payload.requestId() <= 0) {
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.INVALID_REQUEST, currentEffective, hasCustom);
+            return;
+        }
+
+        int op = payload.operation();
+        if (op == MermaidStyleRequestPayload.OP_RESET) {
+            handleReset(server, player, playerUuid, payload.requestId(), config);
+        } else if (op == MermaidStyleRequestPayload.OP_APPLY) {
+            handleApply(server, player, playerUuid, payload, config);
+        } else {
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.INVALID_REQUEST, currentEffective, hasCustom);
+        }
+    }
+
+    private static void handleApply(
+            MinecraftServer server,
+            ServerPlayerEntity player,
+            UUID playerUuid,
+            MermaidStyleRequestPayload payload,
+            AbberationzConfig config
+    ) {
+        MermaidStyleConfig currentEffective = effectiveStyleFor(config, playerUuid);
+        Optional<MermaidStylePreference> existing = PREFERENCE_STORE.preferenceFor(playerUuid);
+
+        if (!MermaidStylePreference.isValidRawTail(payload.tailKey())
+                || !MermaidStyleConfig.isValidColor(payload.tailColor())
+                || !MermaidStyleConfig.isValidColor(payload.gradientColor())) {
+            Abberationz.LOGGER.warn(
+                    "Rejected invalid Mermaid style request from {}: tail='{}', tailColor={}, hasGradient={}, gradientColor={}",
+                    player.getGameProfile().getName(),
+                    payload.tailKey(),
+                    payload.tailColor(),
+                    payload.hasGradient(),
+                    payload.gradientColor()
+            );
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.INVALID_REQUEST,
+                    currentEffective, existing.isPresent());
+            return;
+        }
+
+        MermaidStylePreference incoming = new MermaidStylePreference(
+                payload.tailKey(),
+                payload.tailColor(),
+                payload.hasGradient(),
+                payload.gradientColor()
+        );
+        if (existing.isPresent() && MermaidStylePreference.isEquivalentApply(existing.get(), incoming)) {
+            refreshStylePreserveTiming(player, config);
+            sendStyleResult(player, payload.requestId(), true, MermaidStyleStatus.APPLIED,
+                    effectiveStyleFor(config, playerUuid), true);
+            return;
+        }
+
+        int serverTick = server.getTicks();
+        if (isRateLimited(playerUuid, serverTick)) {
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.RATE_LIMITED,
+                    currentEffective, existing.isPresent());
+            return;
+        }
+
+        try {
+            PREFERENCE_STORE.setPreference(playerUuid, incoming);
+        } catch (IOException e) {
+            Abberationz.LOGGER.warn("Failed to save Mermaid style preference for {}: {}",
+                    player.getGameProfile().getName(), e.getMessage());
+            sendStyleResult(player, payload.requestId(), false, MermaidStyleStatus.SAVE_FAILED,
+                    currentEffective, existing.isPresent());
+            return;
+        }
+
+        LAST_STYLE_MUTATION_TICK.put(playerUuid, serverTick);
+        refreshStylePreserveTiming(player, config);
+        MermaidStyleConfig updated = effectiveStyleFor(config, playerUuid);
+        sendStyleResult(player, payload.requestId(), true, MermaidStyleStatus.APPLIED, updated, true);
+    }
+
+    private static void handleReset(
+            MinecraftServer server,
+            ServerPlayerEntity player,
+            UUID playerUuid,
+            int requestId,
+            AbberationzConfig config
+    ) {
+        MermaidStyleConfig currentEffective = effectiveStyleFor(config, playerUuid);
+        Optional<MermaidStylePreference> existing = PREFERENCE_STORE.preferenceFor(playerUuid);
+        if (existing.isEmpty()) {
+            refreshStylePreserveTiming(player, config);
+            sendStyleResult(player, requestId, true, MermaidStyleStatus.RESET,
+                    effectiveStyleFor(config, playerUuid), false);
+            return;
+        }
+
+        int serverTick = server.getTicks();
+        if (isRateLimited(playerUuid, serverTick)) {
+            sendStyleResult(player, requestId, false, MermaidStyleStatus.RATE_LIMITED, currentEffective, true);
+            return;
+        }
+
+        try {
+            PREFERENCE_STORE.removePreference(playerUuid);
+        } catch (IOException e) {
+            Abberationz.LOGGER.warn("Failed to reset Mermaid style preference for {}: {}",
+                    player.getGameProfile().getName(), e.getMessage());
+            sendStyleResult(player, requestId, false, MermaidStyleStatus.SAVE_FAILED, currentEffective, true);
+            return;
+        }
+
+        LAST_STYLE_MUTATION_TICK.put(playerUuid, serverTick);
+        refreshStylePreserveTiming(player, config);
+        MermaidStyleConfig updated = effectiveStyleFor(config, playerUuid);
+        sendStyleResult(player, requestId, true, MermaidStyleStatus.RESET, updated, false);
+    }
+
+    private static boolean isRateLimited(UUID playerUuid, int serverTick) {
+        Integer lastTick = LAST_STYLE_MUTATION_TICK.get(playerUuid);
+        return lastTick != null && serverTick - lastTick < STYLE_RATE_LIMIT_TICKS && serverTick >= lastTick;
+    }
+
+    private static void updateState(ServerPlayerEntity player, AbberationzConfig config) {
+        UUID uuid = player.getUuid();
+        boolean waterOrBubble = isWaterOrBubbleContact(player);
+        MermaidPlayerState prev = stateFor(uuid);
+        MermaidPlayerState next = computeStep(player, prev, config, waterOrBubble);
         if (!next.equals(prev)) {
             STATES.put(uuid, next);
             if (prev.entitled() && !next.entitled()) {
@@ -151,17 +361,19 @@ public final class MermaidServerService {
         if (next.entitled() && next.wet()) {
             MermaidMermodBridge.applyAquaticEffects(player);
         }
+        MermaidMermodBridge.applyWaterSpeedBoost(
+                player, next.entitled(), config.mermaid().waterSpeedBoost(), waterOrBubble);
     }
 
     private static MermaidPlayerState computeStep(
             ServerPlayerEntity player,
             MermaidPlayerState current,
-            AbberationzConfig config
+            AbberationzConfig config,
+            boolean waterOrBubble
     ) {
         UUID uuid = player.getUuid();
         boolean entitled = isPlayerEntitled(config, uuid);
-        MermaidStyleConfig style = config.mermaid().styleFor(uuid);
-        boolean waterOrBubble = isWaterOrBubbleContact(player);
+        MermaidStyleConfig style = effectiveStyleFor(config, uuid);
         boolean rain = isRainContact(player);
         return MermaidStateLogic.step(
                 current,
@@ -205,16 +417,51 @@ public final class MermaidServerService {
         ServerPlayNetworking.send(recipient, MermaidStatePayload.fromState(entityId, state));
     }
 
+    private static void sendStyleResult(
+            ServerPlayerEntity player,
+            int requestId,
+            boolean accepted,
+            MermaidStyleStatus status,
+            MermaidStyleConfig effective,
+            boolean hasCustomPreference
+    ) {
+        if (!ServerPlayNetworking.canSend(player, MermaidStyleResultPayload.ID)) {
+            return;
+        }
+        MermaidStyleConfig resolved = effective == null ? MermaidStyleConfig.DEFAULT : effective;
+        ServerPlayNetworking.send(player, new MermaidStyleResultPayload(
+                AbilityProtocol.PROTOCOL_VERSION,
+                requestId,
+                accepted,
+                status.wireId(),
+                resolved.tail(),
+                resolved.model(),
+                resolved.tailColor(),
+                resolved.hasGradient(),
+                resolved.gradientColor(),
+                hasCustomPreference
+        ));
+    }
+
+    private static String formatColor(int color) {
+        return color == MermaidStyleConfig.NO_COLOR ? "stock" : String.format(Locale.ROOT, "#%06X", color);
+    }
+
     private static void logTransition(ServerPlayerEntity player, MermaidPlayerState state, boolean allowRain) {
-        String tail = state.style().tail().isEmpty() ? "default" : state.style().tail();
+        MermaidStyleConfig style = state.style();
+        String tail = style.tail().isEmpty() ? "default" : style.tail();
         Abberationz.LOGGER.info(
-                "Abberationz mermaid state [{}]: entitled={}, active={}, rain={}, tail={}, model={}",
+                "Abberationz mermaid state [{}]: entitled={}, active={}, rain={}, tail={}, model={}, tailColor={}, gradient={}, gradientColor={}, custom={}",
                 player.getGameProfile().getName(),
                 state.entitled(),
                 state.wet(),
                 allowRain,
                 tail,
-                state.style().model()
+                style.model(),
+                formatColor(style.tailColor()),
+                style.hasGradient(),
+                formatColor(style.gradientColor()),
+                hasCustomPreference(player.getUuid())
         );
     }
 }

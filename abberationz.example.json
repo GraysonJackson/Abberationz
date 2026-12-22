@@ -8,6 +8,7 @@
   },
   "mermaid": {
     "allowRainActivation": false,
+    "waterSpeedBoost": true,
     "dryOutTicks": 0,
     "styles": {}
   },

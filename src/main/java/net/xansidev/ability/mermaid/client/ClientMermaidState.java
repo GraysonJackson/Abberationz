@@ -97,12 +97,19 @@ public final class ClientMermaidState {
                 || prev.wet() != next.wet()
                 || !prev.style().equals(next.style())) {
             Abberationz.LOGGER.info(
-                    "Abberationz client mermaid state [entityId={}]: entitled={}, active={}, tail={}, model={}",
+                    "Abberationz client mermaid state [entityId={}]: entitled={}, active={}, tail={}, model={}, tailColor={}, gradient={}, gradientColor={}",
                     payload.entityId(),
                     next.entitled(),
                     next.wet(),
                     next.style().tail().isEmpty() ? "default" : next.style().tail(),
-                    next.style().model()
+                    next.style().model(),
+                    next.style().tailColor() == MermaidStyleConfig.NO_COLOR
+                            ? "stock"
+                            : String.format(java.util.Locale.ROOT, "#%06X", next.style().tailColor()),
+                    next.style().hasGradient(),
+                    next.style().gradientColor() == MermaidStyleConfig.NO_COLOR
+                            ? "stock"
+                            : String.format(java.util.Locale.ROOT, "#%06X", next.style().gradientColor())
             );
         }
     }

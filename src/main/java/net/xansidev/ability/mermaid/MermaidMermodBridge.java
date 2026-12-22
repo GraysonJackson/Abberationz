@@ -100,6 +100,37 @@ public final class MermaidMermodBridge {
         Mermod.addEffects(player);
     }
 
+    public static void applyWaterSpeedBoost(
+            ServerPlayerEntity player,
+            boolean entitled,
+            boolean waterSpeedBoostEnabled,
+            boolean waterOrBubbleContact
+    ) {
+        if (player == null) {
+            return;
+        }
+        StatusEffectInstance active = player.getStatusEffect(StatusEffects.DOLPHINS_GRACE);
+        boolean shouldApply = MermaidSpeedBoostPolicy.shouldApply(
+                entitled,
+                waterSpeedBoostEnabled,
+                waterOrBubbleContact,
+                active != null,
+                active != null ? active.getAmplifier() : -1,
+                active != null ? active.getDuration() : 0,
+                active != null && active.isInfinite()
+        );
+        if (shouldApply) {
+            player.addStatusEffect(new StatusEffectInstance(
+                    StatusEffects.DOLPHINS_GRACE,
+                    MermaidSpeedBoostPolicy.DURATION_TICKS,
+                    MermaidSpeedBoostPolicy.AMPLIFIER,
+                    true,
+                    false,
+                    true
+            ));
+        }
+    }
+
     public static void clearAquaticEffects(ServerPlayerEntity player) {
         // Mermod applies 250-tick, level-one ambient effects without particles or icons.
         // Leave unrelated potion effects (including longer or stronger ones) alone.

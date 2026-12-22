@@ -220,6 +220,7 @@ public final class AbberationzConfigLoader {
 
         JsonObject mermaid = new JsonObject();
         mermaid.addProperty("allowRainActivation", config.mermaid().allowRainActivation());
+        mermaid.addProperty("waterSpeedBoost", config.mermaid().waterSpeedBoost());
         mermaid.addProperty("dryOutTicks", config.mermaid().dryOutTicks());
         mermaid.add("styles", stylesObject(config.mermaid().styles()));
         root.add("mermaid", mermaid);
@@ -318,10 +319,12 @@ public final class AbberationzConfigLoader {
         }
         boolean allowRain = readOptionalBoolean(obj, "mermaid", "allowRainActivation",
             defaults.allowRainActivation(), errors);
+        boolean waterSpeedBoost = readOptionalBoolean(obj, "mermaid", "waterSpeedBoost",
+            defaults.waterSpeedBoost(), errors);
         int dryOutTicks = readOptionalInt(obj, "mermaid", "dryOutTicks",
             defaults.dryOutTicks(), 0, MAX_TICKS, errors);
         Map<UUID, MermaidStyleConfig> styles = parseMermaidStyles(obj, errors);
-        return new MermaidConfig(allowRain, dryOutTicks, styles);
+        return new MermaidConfig(allowRain, dryOutTicks, styles, waterSpeedBoost);
     }
 
     private static Map<UUID, MermaidStyleConfig> parseMermaidStyles(RawObject mermaidObj, List<String> errors) {

@@ -421,8 +421,13 @@ public final class AbilityServerService {
                     .append(", active=").append(mermaidState.wet())
                     .append(", dryTicks=").append(mermaidState.dryTicksRemaining())
                     .append(", rain=").append(config.mermaid().allowRainActivation())
+                    .append(", waterSpeedBoost=").append(config.mermaid().waterSpeedBoost())
                     .append(", tail=").append(tail)
                     .append(", model=").append(mermaidState.style().model())
+                    .append(", tailColor=").append(mermaidState.style().tailColor())
+                    .append(", gradient=").append(mermaidState.style().hasGradient())
+                    .append(", gradientColor=").append(mermaidState.style().gradientColor())
+                    .append(", custom=").append(MermaidServerService.hasCustomPreference(target.getUuid()))
                     .append(", permanent=").append(mermaidState.style().permanent())
                     .append(")")
                     .append(", order(")
@@ -433,6 +438,7 @@ public final class AbilityServerService {
                     .append(")");
         } else {
             message.append(", mermaid(rain=").append(config.mermaid().allowRainActivation())
+                    .append(", waterSpeedBoost=").append(config.mermaid().waterSpeedBoost())
                     .append(", dryOutTicks=").append(config.mermaid().dryOutTicks())
                     .append(", styles=").append(config.mermaid().styles().size())
                     .append(")")

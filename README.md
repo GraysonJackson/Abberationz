@@ -68,7 +68,7 @@ Tado, Ghosty and Baaashi are assigned using Minecraft account UUIDs. Replace the
 }
 ```
 
-Use the UUIDs recognized by your server, rather than player display names. The example file contains empty role arrays and the default settings for cooldowns, durations, damage and ranges. Mermaid styles can be set per UUID in `mermaid.styles`; the available tail names are `default`, `ariel`, `h2o` and `siren`. Unknown tail names fall back to the default.
+Use the UUIDs recognized by your server, rather than player display names. The example file contains empty role arrays and the default settings for cooldowns, durations, damage and ranges. Mermaid water speed boost is controlled by `mermaid.waterSpeedBoost` (default `true`). Mermaid styles can be set per UUID in `mermaid.styles`; the available tail names are `default`, `ariel`, `h2o` and `siren`. Unknown tail names fall back to the default. Authorized Mermaid players can also save their own tail shape, solid color or two-color gradient in-game with `K` (**Mermaid Appearance**) or `/mermaidstyle`; personal choices are stored in `config/abberationz-mermaid-styles.json` and override only tail shape/color/gradient while preserving admin-configured bra, glint and permanent flags.
 
 Poe (`PoeBeauPng`), K0so (`K0so`) and Haunts (`HauntsTheRabbit`) use their original Minecraft usernames. Their abilities remain available when the configurable role system is disabled. Set `enabled` to false to disable Tado, Ghosty and Baaashi's abilities; malformed configuration also disables those abilities on startup.
 
@@ -76,7 +76,7 @@ An ordinary player receives no character-specific powers or order menu and retai
 
 ## Abilities and controls
 
-The controls below are the defaults. The G, J, R and B bindings can be changed in **Options > Controls**.
+The controls below are the defaults. The G, K, J, R and B bindings can be changed in **Options > Controls**. On a fresh import of the ARPMP playtest pack, `overrides/config/yosbr/options.txt` moves conflicting pack defaults away from those keys (Iris shader keys unbound; Voice Chat Group → Numpad `/`; Essential Menu Access → `=`; Essential Emote Wheel → `;`; Axiom Replace Mode unbound; Traveler's Backpack → `'`; Xaero New Waypoint → `,`; Essential Cosmetic Studio → `.`). Existing players keep their saved bindings.
 
 | Character or item | How to use | What it does |
 | --- | --- | --- |
@@ -86,7 +86,7 @@ The controls below are the defaults. The G, J, R and B bindings can be changed i
 | K0so — Zombie Neutrality | Automatic | Zombies normally ignore K0so until he attacks them. |
 | Haunts — Animal Commands | Aim at an animal within 20 blocks and press G, then 1–3 | Move Away, Follow or Protect. Move Away sends the animal 15–20 blocks from Haunts with a 20-second limit; Follow and Protect last up to 60 seconds. Orders cost a small amount of hunger. |
 | Fairy Wings | Equip in the Trinkets cape slot, then press Space while falling to glide | A custom set of Icarus wings available to any player. Find them in the creative Tools tab or have an operator give you `abberationz:fairy_wings`. Steer using normal flight controls. |
-| Tado and Ghosty — Mermaid | Enter water | Transform into a mermaid and gain water breathing, night vision, faster swimming and underwater mining. Shallow water and bubble columns count; rain is disabled by default. The transformation ends on dry land by default, with no necklace required. Effects may linger until their normal duration expires. |
+| Tado and Ghosty — Mermaid | Enter water; press `K` or run `/mermaidstyle` to customize | Transform into a mermaid without a necklace and gain water breathing, night vision, continuous Dolphin's Grace I while directly in water or a bubble column, and underwater mining. Rain is disabled by default; Dolphin's Grace renewal stops on dry land or role loss without clearing naturally granted effects. Use the **Mermaid Appearance** screen to choose `Default`, `Ariel`, `H2O` or `Siren`, pick a base color or stock tint, optionally enable a base-to-fin gradient, and Apply, Cancel or Reset to Default. |
 | Ghosty — Orders | Aim at a living mob or player within six blocks, press G and select 1–5 | Command movement or combat using the menu below. There is one active order by default, and new orders share a two-second cooldown. |
 | Ghosty — Shriek | Aim and press J | A Warden-style sonic beam reaches ten blocks, penetrates walls and hits the nearest eligible target in its path. Deals eight HP (four hearts) on Normal difficulty, five HP on Easy, and bypasses armor. Eight-second cooldown on hit or miss. |
 | Baaashi — Fireball | Aim and press R | Launches a projectile that deals four HP (two hearts) on a successful eligible impact and ignites the target for four seconds. Lasts up to five seconds in flight, stops at a wall or first entity impact, and leaves terrain intact. Eight-second cooldown. |

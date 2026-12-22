@@ -132,7 +132,8 @@ public record AbberationzConfig(
     public record MermaidConfig(
         boolean allowRainActivation,
         int dryOutTicks,
-        Map<UUID, MermaidStyleConfig> styles
+        Map<UUID, MermaidStyleConfig> styles,
+        boolean waterSpeedBoost
     ) {
         public MermaidConfig {
             if (dryOutTicks < 0) {
@@ -141,12 +142,16 @@ public record AbberationzConfig(
             styles = copyStylesImmutable(styles);
         }
 
+        public MermaidConfig(boolean allowRainActivation, int dryOutTicks, Map<UUID, MermaidStyleConfig> styles) {
+            this(allowRainActivation, dryOutTicks, styles, true);
+        }
+
         public MermaidConfig(boolean allowRainActivation) {
-            this(allowRainActivation, 0, Map.of());
+            this(allowRainActivation, 0, Map.of(), true);
         }
 
         public static MermaidConfig defaults() {
-            return new MermaidConfig(false, 0, Map.of());
+            return new MermaidConfig(false, 0, Map.of(), true);
         }
 
         public MermaidStyleConfig styleFor(UUID playerUuid) {

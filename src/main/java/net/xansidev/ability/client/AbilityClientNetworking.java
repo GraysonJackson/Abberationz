@@ -21,7 +21,9 @@ import net.xansidev.ability.compulsion.client.ClientCompulsionState;
 import net.xansidev.ability.fire.FireBurstEffectPayload;
 import net.xansidev.ability.fire.client.BaaashiFireClientHandler;
 import net.xansidev.ability.mermaid.MermaidStatePayload;
+import net.xansidev.ability.mermaid.MermaidStyleResultPayload;
 import net.xansidev.ability.mermaid.client.ClientMermaidState;
+import net.xansidev.ability.mermaid.client.MermaidStyleScreen;
 import net.xansidev.ability.net.AbilityPresentationPayload;
 import net.xansidev.ability.net.AbilityResultPayload;
 import net.xansidev.ability.net.CapabilitySnapshotPayload;
@@ -33,6 +35,7 @@ import net.xansidev.ability.shriek.client.ShriekClientHandler;
 
 public final class AbilityClientNetworking {
     private static final AtomicReference<Consumer<AbilityResultPayload>> RESULT_LISTENER = new AtomicReference<>();
+    private static final AtomicReference<Consumer<MermaidStyleResultPayload>> MERMAID_STYLE_RESULT_LISTENER = new AtomicReference<>();
     private static final AtomicReference<ClientWorld> LAST_WORLD = new AtomicReference<>();
     private static boolean initialized;
 
@@ -61,6 +64,10 @@ public final class AbilityClientNetworking {
                     ClientAbilityState.setSnapshot(snapshot);
                     if (!ClientAbilityState.hasPermission(AbilityPermission.GHOSTY_ORDERS)
                             && context.client().currentScreen instanceof GhostyOrderScreen screen) {
+                        screen.close();
+                    }
+                    if (!ClientAbilityState.hasPermission(AbilityPermission.MERMAID)
+                            && context.client().currentScreen instanceof MermaidStyleScreen screen) {
                         screen.close();
                     }
                     Abberationz.LOGGER.info(
@@ -95,6 +102,14 @@ public final class AbilityClientNetworking {
         ClientPlayNetworking.registerGlobalReceiver(MermaidStatePayload.ID, (payload, context) ->
                 context.client().execute(() -> ClientMermaidState.apply(payload)));
 
+        ClientPlayNetworking.registerGlobalReceiver(MermaidStyleResultPayload.ID, (payload, context) ->
+                context.client().execute(() -> {
+                    Consumer<MermaidStyleResultPayload> listener = MERMAID_STYLE_RESULT_LISTENER.get();
+                    if (listener != null) {
+                        listener.accept(payload);
+                    }
+                }));
+
         ClientPlayNetworking.registerGlobalReceiver(GhostyOrderStatusPayload.ID, (payload, context) ->
                 context.client().execute(() -> ClientGhostyOrderState.update(payload)));
 
@@ -119,12 +134,21 @@ public final class AbilityClientNetworking {
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             RESULT_LISTENER.set(null);
+            MERMAID_STYLE_RESULT_LISTENER.set(null);
             LAST_WORLD.set(null);
             ClientAbilityState.clear();
             ClientMermaidState.clear();
             ClientGhostyOrderState.clear();
             ClientCompulsionState.clear();
         });
+    }
+
+    public static void setMermaidStyleResultListener(Consumer<MermaidStyleResultPayload> listener) {
+        MERMAID_STYLE_RESULT_LISTENER.set(listener);
+    }
+
+    public static void clearMermaidStyleResultListener(Consumer<MermaidStyleResultPayload> expected) {
+        MERMAID_STYLE_RESULT_LISTENER.compareAndSet(expected, null);
     }
 
     public static void setResultListener(Consumer<AbilityResultPayload> listener) {
