@@ -16,6 +16,12 @@ jobs:
         with:
           java-version: '25'
           distribution: 'microsoft'
+          cache: gradle
+          cache-dependency-path: |
+            build.gradle
+            settings.gradle
+            gradle.properties
+            gradle/wrapper/gradle-wrapper.properties
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
       - name: build
